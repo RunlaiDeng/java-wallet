@@ -16,6 +16,7 @@ import com.wallet.biz.domain.vo.TransactionVo
 import com.wallet.biz.request.HsmRequest
 import com.wallet.biz.rpc.RpcClient
 import com.wallet.biz.service.*
+import com.wallet.biz.utils.EvmWithdrawalBudget
 import com.wallet.biz.utils.ETHUtils
 import com.wallet.biz.utils.OMNIUtils
 import com.wallet.biz.xservice.WalletXService
@@ -628,7 +629,6 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         log(
             "获得${ChainType.ETHEREUM} RPC"
         )
-        val rpc = rpcClient.ethRpc()
         val walletToken = Token()
         walletToken.tokenSymbol = sendPo.symbol
         walletToken.chainType = ChainType.ETHEREUM
@@ -638,23 +638,18 @@ open class WalletXServiceImpl : WalletXService, LogService() {
             "获得${ChainType.ETHEREUM} 代币${sendPo.symbol}配置"
         )
         val sendAddr = sendPo.from!!
-        val ethBalance = ethUtils.getBalance(sendAddr)
-        val balance = ethUtils.getContractBalance(token.tokenAddress, sendAddr)
-        log(
-            "${ChainType.ETHEREUM} 代币${sendPo.symbol}转出地址${sendAddr} 余额${balance}"
-        )
-        val ethNonce = cacheService.getETHNonce(sendAddr)
-        val decimals = ethUtils.getETHContractDecimals(token.tokenAddress)
-        log("代币${sendPo.symbol}的精度为${decimals}")
-        val data = ethUtils.createContractTransferData(sendPo.amount!!, sendPo.to!!, decimals)
-
         val gasPrice = sendPo.gas ?: rpcClient.getGasPrice()
-        val gasLimit =
-            sendPo.gasLimit ?: token.gasLimit
-        if (ethBalance < BigDecimal(gasLimit * gasPrice).divide(BigDecimal.TEN.pow(9))) throw BizException(
-            -1,
-            "gas费用不足"
+        val gasLimit = sendPo.gasLimit ?: token.gasLimit
+            ?: throw BizException(ErrorCode.ERROR_PARAM.code, "Token gas limit must be configured")
+        val decimals = ethUtils.getWithdrawalTokenDecimals(token.tokenAddress)
+        val tokenBalance = ethUtils.getWithdrawalTokenBalance(token.tokenAddress, sendAddr)
+        val nativeBalanceWei = ethUtils.getBalanceWei(sendAddr)
+        val atomicAmount = EvmWithdrawalBudget.requireToken(
+            sendPo.amount, decimals, tokenBalance, nativeBalanceWei, gasPrice, gasLimit
         )
+        val data = ethUtils.createContractTransferData(atomicAmount, sendPo.to!!)
+        val ethNonce = cacheService.getETHNonce(sendAddr)
+        val rpc = rpcClient.ethRpc()
 
         log("开始${ChainType.ETHEREUM} 代币${sendPo.symbol} 转币 gasPrice为${gasPrice} gasLimit为${gasLimit}")
 
@@ -703,16 +698,15 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         log(
             "获得${ChainType.ETHEREUM} RPC"
         )
-        val rpc = rpcClient.ethRpc()
 
         val sendAddr = sendPo.from!!
 
-        val balance = ethUtils.getBalance(sendAddr)
-        log("转出地址${sendAddr} 余额${balance}")
-        val ethNonce = cacheService.getETHNonce(sendAddr)
         val gasPrice = sendPo.gas ?: rpcClient.getGasPrice()
         val gasLimit = sendPo.gasLimit ?: 21000L
-        if (balance < BigDecimal(gasLimit * gasPrice).divide(BigDecimal.TEN.pow(9))) throw BizException(-1, "gas费用不足")
+        val nativeBalanceWei = ethUtils.getBalanceWei(sendAddr)
+        EvmWithdrawalBudget.requireNative(sendPo.amount, nativeBalanceWei, gasPrice, gasLimit)
+        val ethNonce = cacheService.getETHNonce(sendAddr)
+        val rpc = rpcClient.ethRpc()
         log("开始${ChainType.ETHEREUM}转币 设置gasPrice为${gasPrice} gasLimit为${gasLimit}")
         log("开始${ChainType.ETHEREUM}转币 转出nonce为${ethNonce.nonce}")
         log("正在签名中")

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+test "${GITHUB_ACTIONS:-}" = true
+[[ "${GITHUB_RUN_ID:-}" =~ ^[0-9]+$ ]]
+test_env=.wallet-candidate/smoke.env
+test_database="wallet_outbound_fixture_$GITHUB_RUN_ID"
+compose=(docker compose --env-file "$test_env" --project-name "wallet-ack-$GITHUB_RUN_ID"
+         -f .github/ci/deposit-ack.compose.yml)
+# These temporary fixtures run only against the wallet CI-owned local container.
+cat <<SQL | "${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -u root'
+CREATE DATABASE \`${test_database}\`;
+GRANT ALL PRIVILEGES ON \`${test_database}\`.* TO 'wallet'@'%';
+SQL
+WALLET_LEDGER_FIXTURE_PASSWORD="$(sed -n 's/^DB_PASSWORD=//p' "$test_env")" \
+  ./gradlew --no-daemon --rerun-tasks test --tests com.wallet.test.OutboundLedgerTest
+echo 'Disconnected outbound ledger: real MySQL idempotency, conflicts, reconnection, unknown outcomes, and reorg holds passed.'

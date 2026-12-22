@@ -6,6 +6,8 @@ services:
       MYSQL_DATABASE: wallet_db
       MYSQL_USER: wallet
       MYSQL_PASSWORD: ${DB_PASSWORD:?Temporary test password required}
+    ports:
+      - "127.0.0.1:13306:3306"
     volumes:
       - wallet_test:/var/lib/mysql
       - ../../db/wallet_db.sql:/docker-entrypoint-initdb.d/001-wallet.sql:ro

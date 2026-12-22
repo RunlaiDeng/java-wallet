@@ -2,6 +2,7 @@ package com.wallet.test
 
 import com.wallet.WebApiApplication
 import com.wallet.api.scheduler.DynamicTaskScheduler
+import com.wallet.biz.outbound.OutboundLedger
 import com.wallet.hsm.config.ScanKeyStoreConfig
 import com.wallet.hsm.controller.HsmController
 import org.assertj.core.api.Assertions.assertThat
@@ -53,6 +54,7 @@ class WebApiApplicationTest {
         assertThat(context.getBeansOfType(ScanKeyStoreConfig::class.java)).isEmpty()
         assertThat(context.getBeansOfType(HsmController::class.java)).isEmpty()
         assertThat(context.getBeansOfType(DynamicTaskScheduler::class.java)).isEmpty()
+        assertThat(context.getBeansOfType(OutboundLedger::class.java)).isEmpty()
     }
 
     @Test

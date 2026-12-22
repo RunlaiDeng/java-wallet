@@ -1,6 +1,8 @@
 package com.wallet.biz.utils
 
 import com.wallet.biz.domain.DecodedTransferInput
+import com.wallet.biz.domain.dict.ErrorCode
+import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.rpc.RpcClient
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
@@ -37,7 +39,7 @@ class ETHUtils {
         return FunctionEncoder.encode(function)
     }
 
-    private fun ethCall(functionName: String, contractAddress: String, params: List<Type<*>>): String {
+    private fun ethCall(functionName: String, contractAddress: String, params: List<Type<*>>): String? {
         val rpc = rpcClient.ethRpc()
         val data = createViewFunctionData(functionName, params)
         return rpc.handleError(
@@ -89,12 +91,32 @@ class ETHUtils {
         return amount.divide(BigDecimal.TEN.pow(decimals))
     }
 
-    fun getBalance(address: String): BigDecimal {
+    fun getBalance(address: String): BigDecimal = getBalanceWei(address).toBigDecimal().divide(BigDecimal.TEN.pow(18))
+
+    fun getBalanceWei(address: String): BigInteger {
         val rpc = rpcClient.ethRpc()
         return rpc.handleError(
             rpc.ethGetBalance(address, DefaultBlockParameterName.PENDING).send()
-        ).balance.toBigDecimal().divide(BigDecimal.TEN.pow(18))
+        ).balance
     }
+
+    /** Outgoing transactions must not assume zero decimals when token metadata is missing. */
+    fun getWithdrawalTokenDecimals(contractAddress: String): Int {
+        val value = decodeWithdrawalWord(ethCall("decimals", contractAddress, emptyList()))
+        if (value.bitLength() > 8) throw invalidWithdrawalWord()
+        return value.toInt()
+    }
+
+    fun getWithdrawalTokenBalance(contractAddress: String, address: String): BigInteger =
+        decodeWithdrawalWord(ethCall("balanceOf", contractAddress, listOf(Address(address))))
+
+    internal fun decodeWithdrawalWord(value: String?): BigInteger {
+        if (value == null || !abiWord.matches(value)) throw invalidWithdrawalWord()
+        return BigInteger(value.substring(2), 16)
+    }
+
+    private fun invalidWithdrawalWord() =
+        BizException(ErrorCode.API_NETWORK_BUSY.code, "Invalid token metadata or balance from node")
 
     fun decodeTransferInput(inputData: String): DecodedTransferInput {
         val i = DecodedTransferInput()
@@ -112,13 +134,14 @@ class ETHUtils {
     }
 
     fun createContractTransferData(amount: BigDecimal, to: String, decimals: Int): String {
-        return createTransferFunctionData(
-            "transfer", listOf(
-                Address(to),
-                Uint256(amount.multiply(BigDecimal.TEN.pow(decimals)).toBigInteger())
-            )
-        )
+        if (decimals !in 0..255) throw invalidWithdrawalWord()
+        return createContractTransferData(AmountUnits.uint256(amount, decimals, "amount"), to)
     }
+
+    fun createContractTransferData(amountUnits: BigInteger, to: String): String =
+        createTransferFunctionData("transfer", listOf(Address(to), Uint256(amountUnits)))
+
+    private val abiWord = Regex("0x[0-9a-fA-F]{64}")
 
     @Autowired
     lateinit var rpcClient: RpcClient
