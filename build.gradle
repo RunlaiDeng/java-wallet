@@ -79,8 +79,14 @@ dependencies {
   testRuntimeOnly 'com.h2database:h2'
 }
 
-tasks.named('test') {
+tasks.named('test', Test) {
   useJUnitPlatform()
+  // Gradle's test ClassLoader is an implementation detail. A new JVM needs
+  // the actual compiled tests, application classes and runtime libraries.
+  doFirst { systemProperty 'wallet.fixture.test.classpath', classpath.asPath }
+  if (providers.gradleProperty('walletMysqlLedgerReport').isPresent()) {
+    reports.junitXml.outputLocation = layout.buildDirectory.dir('test-results/outbound-mysql')
+  }
 }
 
 tasks.named('jar') {

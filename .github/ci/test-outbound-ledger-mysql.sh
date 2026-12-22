@@ -15,5 +15,5 @@ CREATE DATABASE \`${durable_database}\`;
 GRANT ALL PRIVILEGES ON \`${durable_database}\`.* TO 'wallet'@'%';
 SQL
 WALLET_LEDGER_FIXTURE_PASSWORD="$(sed -n 's/^DB_PASSWORD=//p' "$test_env")" \
-  ./gradlew --no-daemon --rerun-tasks test --tests com.wallet.test.OutboundLedgerTest --tests com.wallet.test.EvmDurableCoordinatorTest
+  ./gradlew --no-daemon --rerun-tasks -PwalletMysqlLedgerReport test --tests com.wallet.test.OutboundLedgerTest --tests com.wallet.test.EvmDurableCoordinatorTest
 echo 'Real MySQL: durable EVM independent JVM contention, restart, exact limits, acknowledgment and unknown-outcome holds passed.'

@@ -10,7 +10,6 @@ import com.wallet.biz.outbound.EvmSubmission
 import com.wallet.biz.outbound.OutboundLedger
 import java.io.IOException
 import java.math.BigInteger
-import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -123,6 +122,7 @@ class EvmDurableCoordinatorTest {
     fun `independent wallet processes do not duplicate signatures or spend through an unresolved lane`() {
         DurableFixture(temp).use { db ->
             if (!db.mysql) {
+                assertThat(read(fork("classpath-smoke", "0"))).containsExactly("FIXTURE_READY")
                 // H2 file mode is single process. Re-open the coordinator from
                 // scratch here; CI below also runs the real cross-process case.
                 execute(db.engine(), EvmSpendAuthority.withdrawal(19, "fork-key"), "2", 7)
@@ -158,11 +158,9 @@ class EvmDurableCoordinatorTest {
     }
 
     private fun fork(action: String, nonce: String, barrier: Path? = null, slot: String? = null): Process {
-        val classpath = generateSequence(javaClass.classLoader) { it.parent }
-            .filterIsInstance<URLClassLoader>().flatMap { it.getURLs().asSequence() }
-            .filter { it.protocol == "file" }.map { Path.of(it.toURI()).toString() }.distinct()
-            .joinToString(java.io.File.pathSeparator)
-        check(classpath.contains("test")) { "Missing test-worker classpath" }
+        val classpath = checkNotNull(System.getProperty("wallet.fixture.test.classpath")?.takeUnless(String::isBlank)) {
+            "Gradle test must provide the runtime classpath for the isolated fixture worker"
+        }
         val command = mutableListOf(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-cp", classpath, EvmDurableFixtureWorker::class.java.name, action, nonce
@@ -237,8 +235,17 @@ private fun execute(
 object EvmDurableFixtureWorker {
     @JvmStatic
     fun main(args: Array<String>) {
-        val engine = coordinator(mysqlFixtureSource())
         val action = args.first()
+        if (action == "classpath-smoke") {
+            // Verify a separate process can load the real fixture's test,
+            // Spring JDBC and MySQL driver classes without touching a socket.
+            Class.forName(EvmDurableCoordinatorTest::class.java.name)
+            Class.forName("org.springframework.jdbc.core.JdbcTemplate")
+            Class.forName("com.mysql.cj.jdbc.Driver")
+            println("FIXTURE_READY")
+            return
+        }
+        val engine = coordinator(mysqlFixtureSource())
         val scope = when (action) {
             "same" -> EvmSpendAuthority.withdrawal(19, "fork-key")
             "unknown" -> EvmSpendAuthority.withdrawal(19, "unknown-fork")
