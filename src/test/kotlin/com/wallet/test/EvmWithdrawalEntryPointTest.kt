@@ -5,12 +5,15 @@ import com.wallet.biz.config.WalletProperties
 import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.domain.po.SendPo
+import com.wallet.biz.outbound.WithdrawalPolicyGuard
 import com.wallet.biz.service.AddressService
 import com.wallet.biz.service.TokenService
 import com.wallet.biz.utils.ETHUtils
 import com.wallet.biz.xservice.impl.WalletXServiceImpl
 import com.wallet.entity.domain.Address
 import com.wallet.entity.domain.Token
+import com.wallet.repository.WalletChainConfigRepository
+import com.wallet.repository.WalletWithdrawConfigRepository
 import java.math.BigDecimal
 import java.math.BigInteger
 import org.assertj.core.api.Assertions.assertThat
@@ -72,6 +75,9 @@ class EvmWithdrawalEntryPointTest {
 
     private fun mockedWallet(nativeWei: BigInteger, tokenUnits: BigInteger? = null) = WalletXServiceImpl().apply {
         walletProperties = WalletProperties().also { it.operations.withdrawEnabled = true }
+        withdrawalPolicyGuard = WithdrawalPolicyGuard(
+            mock(WalletChainConfigRepository::class.java), mock(WalletWithdrawConfigRepository::class.java)
+        )
         addressService = mock(AddressService::class.java) { call ->
             check(call.method.name == "findByBean")
             listOf(Address().apply {

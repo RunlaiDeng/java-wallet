@@ -13,6 +13,7 @@ import com.wallet.biz.domain.po.*
 import com.wallet.biz.domain.vo.BTCScript
 import com.wallet.biz.domain.vo.TransactionLogVo
 import com.wallet.biz.domain.vo.TransactionVo
+import com.wallet.biz.outbound.WithdrawalPolicyGuard
 import com.wallet.biz.request.HsmRequest
 import com.wallet.biz.rpc.RpcClient
 import com.wallet.biz.service.*
@@ -331,6 +332,9 @@ open class WalletXServiceImpl : WalletXService, LogService() {
     @Autowired
     lateinit var walletProperties: WalletProperties
 
+    @Autowired
+    lateinit var withdrawalPolicyGuard: WithdrawalPolicyGuard
+
     override fun send(sendPo: SendPo): String {
         if (!walletProperties.operations.withdrawEnabled) {
             throw BizException(ErrorCode.ERROR_PARAM.code, "Withdrawals are disabled")
@@ -338,6 +342,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         if (sendPo.amount == null || sendPo.amount!!.signum() <= 0) {
             throw BizException(ErrorCode.ERROR_PARAM.code, "Amount must be positive")
         }
+        withdrawalPolicyGuard.requireAllowed(sendPo.chain, sendPo.symbol, sendPo.amount!!)
         if (sendPo.from == null) {
             log("from参数为空，自动设置from地址为热钱包地址")
             val sendAddressAdmin = when (sendPo.chain) {

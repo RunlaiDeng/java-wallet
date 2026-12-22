@@ -45,3 +45,34 @@ throwaway fixture schema bound to runner loopback. An observation or reorg
 marker is caller-supplied chain evidence here, not chain validation. An
 unconfirmed or reorganized intent keeps its reservation; it is never treated
 as a new payout.
+
+## Existing v1 withdrawal safeguards
+
+The global withdrawal switch is off by default. Where it has already been
+explicitly enabled, requests without a chain or withdrawal policy row retain
+v1 compatibility. An existing row is never silently ignored: a disabled or
+incomplete chain/withdrawal setting blocks the request before address lookup,
+nonce access, signing, or RPC.
+
+- Operations writes to the withdrawal policy, and chain changes affecting
+  withdrawal permission, require an authenticated operator whose database ID
+  is explicitly present in `WALLET_WITHDRAW_POLICY_ADMIN_USER_IDS`
+  (comma-separated; default empty). Authentication, IP policy and the
+  dedicated deposit-reader restriction still apply. The `X-Admin-User`
+  request header does not grant authority or set the audit identity.
+- A present policy requires `withdrawEnabled=true` and
+  `manualReviewEnabled=false`. Required manual review blocks v1 withdrawal;
+  there is no automatic review queue or approval endpoint.
+- A positive maximum automatic amount is in the chain's **native major
+  units**, checked exactly per request. It cannot authorize an ERC-20,
+  TRC-20, or Omni token withdrawal. Zero in an explicitly valid policy means
+  that this particular cap is not configured; blank, malformed or missing
+  amounts block requests rather than reinterpreting the cap as zero.
+- An explicitly configured positive daily cap blocks withdrawals until
+  per-asset, atomic durable daily accounting is implemented. Counting past
+  transactions or comparing a request to the daily number alone is not a
+  daily spending limit.
+
+The guard is a v1 user-withdrawal entry check, not a substitute for durable
+reservations, coordinated policy updates, separate signer credentials,
+or review of independent sweeps and fee-funding jobs.

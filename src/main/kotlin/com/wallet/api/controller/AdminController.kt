@@ -1,5 +1,7 @@
 package com.wallet.api.controller
 
+import com.wallet.biz.config.WalletProperties
+import com.wallet.biz.outbound.WithdrawalPolicyGuard
 import com.wallet.biz.domain.dict.TokenResponse
 import com.wallet.biz.service.ConfigService
 import com.wallet.biz.dict.SysConfigKey
@@ -143,6 +145,11 @@ class AdminController {
         @RequestParam scanIntervalMs: Long
     ): TokenResponse<Any> {
         val item = walletChainConfigRepository.findByChain(chain) ?: WalletChainConfig().also { it.chain = chain }
+        // Preserve ordinary scan configuration access without allowing that role
+        // to change the effective withdrawal permissions of a configured chain.
+        val sendsChanged = item.withdrawEnabled != withdrawEnabled && (item.id != null || withdrawEnabled)
+        val createsOverride = item.id == null && walletProperties.operations.withdrawEnabled
+        if (sendsChanged || createsOverride || (withdrawEnabled && item.enabled != enabled)) requireWithdrawalPolicyAdmin()
         item.enabled = enabled
         item.depositScanEnabled = depositScanEnabled
         item.withdrawEnabled = withdrawEnabled
@@ -247,7 +254,11 @@ class AdminController {
         val cfg = walletWithdrawConfigRepository.findByChain(chain)
         return TokenResponse(mapOf(
             "chain" to chain,
+            "policyConfigured" to (cfg != null).toString(),
             "withdrawEnabled" to (cfg?.withdrawEnabled?.toString() ?: "false"),
+            "manualReviewSupported" to "false",
+            "atomicDailyLimitSupported" to "false",
+            "maxAutoWithdrawUnit" to "native major units",
             "manualReviewEnabled" to (cfg?.manualReviewEnabled?.toString() ?: "true"),
             "maxAutoWithdrawAmount" to (cfg?.maxAutoWithdrawAmount ?: "0"),
             "dailyWithdrawLimit" to (cfg?.dailyWithdrawLimit ?: "0")
@@ -255,13 +266,18 @@ class AdminController {
     }
 
     @PutMapping("config/withdraw")
-    @Operation(summary = "更新提现配置")
+    @Operation(summary = "Update withdrawal policy (requires configured policy administrator)",
+        description = "A nonzero daily cap or manual review blocks withdrawals until supported. Native cap is in whole-coin units.")
     fun putWithdrawConfig(@RequestParam chain: String, @RequestParam withdrawEnabled: Boolean, @RequestParam manualReviewEnabled: Boolean, @RequestParam maxAutoWithdrawAmount: String, @RequestParam dailyWithdrawLimit: String): TokenResponse<Any> {
+        requireWithdrawalPolicyAdmin()
+        WithdrawalPolicyGuard.requireKnownChain(chain)
+        val max = WithdrawalPolicyGuard.parseCap(maxAutoWithdrawAmount)
+        val daily = WithdrawalPolicyGuard.parseCap(dailyWithdrawLimit)
         val cfg = walletWithdrawConfigRepository.findByChain(chain) ?: WalletWithdrawConfig().also { it.chain = chain }
         cfg.withdrawEnabled = withdrawEnabled
         cfg.manualReviewEnabled = manualReviewEnabled
-        cfg.maxAutoWithdrawAmount = maxAutoWithdrawAmount
-        cfg.dailyWithdrawLimit = dailyWithdrawLimit
+        cfg.maxAutoWithdrawAmount = max.toPlainString()
+        cfg.dailyWithdrawLimit = daily.toPlainString()
         walletWithdrawConfigRepository.save(cfg)
         audit("UPDATE_WITHDRAW_CONFIG", chain, "$withdrawEnabled,$manualReviewEnabled,$maxAutoWithdrawAmount,$dailyWithdrawLimit")
         return TokenResponse()
@@ -492,15 +508,26 @@ class AdminController {
         configService.save(item)
     }
 
+    @Autowired
+    lateinit var walletProperties: WalletProperties
+
+    private fun requireWithdrawalPolicyAdmin() {
+        val actor = (request.getAttribute("user") as? User)?.id
+        if (actor == null || actor <= 0 || actor !in walletProperties.operations.withdrawPolicyAdminUserIds) {
+            throw BizException(ErrorCode.WITHDRAW_POLICY_ADMIN_REQUIRED)
+        }
+    }
+
     private fun audit(action: String, key: String, value: String) {
         val masked = maskSensitive(key, value)
-        auditLogs.add(mapOf("action" to action, "key" to key, "value" to masked, "operator" to ((request.getHeader("X-Admin-User") ?: "system")), "time" to java.time.Instant.now().toString()))
+        val actor = (request.getAttribute("user") as? User)?.id?.toString() ?: "system"
+        auditLogs.add(mapOf("action" to action, "key" to key, "value" to masked, "operator" to actor, "time" to java.time.Instant.now().toString()))
         runCatching {
             val log = WalletAdminAuditLog()
             log.action = action
             log.targetKey = key
             log.afterValue = masked
-            log.operator = request.getHeader("X-Admin-User") ?: "system"
+            log.operator = actor
             log.requestIp = request.remoteAddr
             log.userAgent = request.getHeader("User-Agent") ?: ""
             walletAdminAuditLogRepository.save(log)

@@ -24,6 +24,8 @@ enum class ErrorCode(val code: Int, val msg: String) {
     HSM_CONNECT_FAILURE(517,"hsm连接失败，请确认hsm打开状态"),
     CAN_NOT_FIND_TOKEN(518,"不能找到token"),
     NOT_SUPPORT_MODE(519, "不支持的mode"),
-    UPLOAD_FAILURE(520,"同步充值失败，上传交易返回值不成功");
+    UPLOAD_FAILURE(520,"同步充值失败，上传交易返回值不成功"),
+    WITHDRAW_POLICY_BLOCKED(521, "Withdrawal blocked by policy"),
+    WITHDRAW_POLICY_ADMIN_REQUIRED(522, "Withdrawal policy administrator required");
 
 }
