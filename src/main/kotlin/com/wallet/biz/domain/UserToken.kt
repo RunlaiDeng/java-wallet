@@ -1,6 +1,6 @@
 package com.wallet.biz.domain
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.json.JsonMapper
 
 
 /**
@@ -33,7 +33,7 @@ class UserToken {
         fun toObject(jsonString: String): UserToken {
             return obj.readValue(jsonString, UserToken::class.java)
         }
-        val obj=ObjectMapper()
+        val obj=JsonMapper.builder().build()
     }
 
 }

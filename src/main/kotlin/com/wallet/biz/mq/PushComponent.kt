@@ -1,6 +1,6 @@
 package com.wallet.biz.mq
 
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 import com.wallet.biz.dict.SysConfigKey
 import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.exception.BizException

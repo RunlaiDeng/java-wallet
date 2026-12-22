@@ -1,5 +1,6 @@
 package com.wallet.biz.cache.impl
 
+import com.wallet.biz.config.WalletProperties
 import com.wallet.biz.dict.SysConfigKey
 import com.wallet.biz.dict.AddressAdminKey
 import com.wallet.biz.domain.PageEntity
@@ -12,6 +13,7 @@ import com.wallet.biz.xservice.WalletXService
 import com.wallet.entity.domain.*
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.cache.annotation.Cacheable
+import org.springframework.context.annotation.Lazy
 import org.springframework.stereotype.Service
 import org.web3j.protocol.core.DefaultBlockParameterName
 import jakarta.annotation.PostConstruct
@@ -28,10 +30,13 @@ open class CacheServiceImpl : com.wallet.biz.cache.CacheService {
     fun initConfig() {
         findAllSysConfig()
         findAllBlockHeight()
-        findAllAdminAddress()
+        if (walletProperties.operations.autoCreateHotAddresses) findAllAdminAddress()
         findAllWalletToken()
     }
 
+
+    @Autowired
+    lateinit var walletProperties: WalletProperties
 
     val map = HashMap<String, EthNonce>()
 
@@ -87,7 +92,8 @@ open class CacheServiceImpl : com.wallet.biz.cache.CacheService {
     @Cacheable("admin_address")
     override fun findAllAdminAddress(): Map<String, List<AddressAdmin>> {
         val map = walletAddressAdminService.findAll().groupBy { "${it.chainType}${it.addressType}" }.toMutableMap()
-        AddressAdminKey.values().forEach {
+        if (!walletProperties.operations.autoCreateHotAddresses) return map
+        AddressAdminKey.entries.forEach {
             if (it.addressType != 200) {
                 val value = map["${it.chainType}${it.addressType}"]
                 if (value == null) {
@@ -119,7 +125,8 @@ open class CacheServiceImpl : com.wallet.biz.cache.CacheService {
     override fun findAllBlockHeight(): Map<String, Long> {
         val find = PageEntity(BlockHeight())
         val map = walletBlockHeightService.findByEntity(find).associate { it.chainType to it.height }.toMutableMap()
-        AddressAdminKey.values().forEach {
+        if (!walletProperties.operations.autoCreateHotAddresses) return map
+        AddressAdminKey.entries.forEach {
             val value = map[it.chainType]
             if (value == null) {
                 val blockHeight = BlockHeight()
@@ -151,12 +158,15 @@ open class CacheServiceImpl : com.wallet.biz.cache.CacheService {
     lateinit var walletBlockHeightService: BlockHeightService
 
     @Autowired
+    @Lazy
     lateinit var cacheService: com.wallet.biz.cache.CacheService
 
     @Autowired
+    @Lazy
     lateinit var walletXService: WalletXService
 
     @Autowired
+    @Lazy
     lateinit var rpcClient: RpcClient
 
     @Autowired

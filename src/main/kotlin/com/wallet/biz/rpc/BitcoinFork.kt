@@ -1,7 +1,7 @@
 package com.wallet.biz.rpc
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.json.JsonMapper
 import wf.bitcoin.javabitcoindrpcclient.BitcoinJSONRPCClient
 import wf.bitcoin.javabitcoindrpcclient.BitcoindRpcClient.TxInput
 import wf.bitcoin.javabitcoindrpcclient.GenericRpcException
@@ -224,7 +224,7 @@ class BitcoinFork {
         }
 
         companion object {
-            val objectMapper = ObjectMapper()
+            val objectMapper = JsonMapper.builder().build()
         }
 
     }

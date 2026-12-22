@@ -6,6 +6,7 @@ import com.wallet.biz.rpc.RpcClient
 import com.wallet.biz.xservice.WalletXService
 import org.consenlabs.tokencore.wallet.model.ChainType
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.context.annotation.Lazy
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
 
@@ -32,5 +33,5 @@ class OMNIUtils {
     }
 
     @Autowired lateinit var rpcClient: RpcClient
-    @Autowired lateinit var walletXService: WalletXService
+    @Autowired @Lazy lateinit var walletXService: WalletXService
 }

@@ -1,5 +1,6 @@
 package com.wallet.biz.xservice.impl
 
+import com.wallet.biz.config.WalletProperties
 import com.wallet.biz.dict.TxLogDict
 import com.wallet.biz.dict.AddressAdminKey
 import com.wallet.biz.dict.WithType
@@ -18,8 +19,8 @@ import com.wallet.biz.utils.ETHUtils
 import com.wallet.biz.utils.OMNIUtils
 import com.wallet.biz.xservice.WalletXService
 import com.wallet.entity.domain.*
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import com.github.kiulian.converter.AddressConverter
 import com.wallet.biz.cache.CacheService
 import com.wallet.biz.log.impl.LogService
@@ -317,7 +318,16 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         return addressList
     }
 
+    @Autowired
+    lateinit var walletProperties: WalletProperties
+
     override fun send(sendPo: SendPo): String {
+        if (!walletProperties.operations.withdrawEnabled) {
+            throw BizException(ErrorCode.ERROR_PARAM.code, "Withdrawals are disabled")
+        }
+        if (sendPo.amount == null || sendPo.amount!!.signum() <= 0) {
+            throw BizException(ErrorCode.ERROR_PARAM.code, "Amount must be positive")
+        }
         if (sendPo.from == null) {
             log("from参数为空，自动设置from地址为热钱包地址")
             val sendAddressAdmin = when (sendPo.chain) {
@@ -422,7 +432,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         }
         log("${chainType} 转出地址${sendAddr}的余额为${balance}")
         if (utxos.isEmpty()) throw BizException(ErrorCode.UTXO_NOT_FOUND)
-        val satPerByte = sendPo.gas?.toLong() ?: rpcClient.getSatPerByte()
+        val satPerByte = sendPo.gas?.toLong() ?: rpcClient.getSatPerByte(chainType)
         log("开始${chainType}转币 设置satPerByte${satPerByte}")
         val fee = omniUtils.calculateFee(utxos.size, 2, satPerByte)
         val totalAmount = sendPo.amount!!.multiply(BigDecimal.TEN.pow(8)).toLong() + fee
@@ -515,6 +525,9 @@ open class WalletXServiceImpl : WalletXService, LogService() {
     }
 
     override fun exportWallet(exportWalletPo: ExportWalletPo): String {
+        if (!walletProperties.operations.keyExportEnabled) {
+            throw BizException(ErrorCode.ERROR_PARAM.code, "Key export is disabled")
+        }
         return hsmRequest.exportWallet(exportWalletPo.walletCode!!, exportWalletPo.type!!)
     }
 
@@ -750,7 +763,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         }
         log("${chainType} 转出地址${sendAddr}的余额为${balance}")
         if (utxos.isEmpty()) throw BizException(ErrorCode.UTXO_NOT_FOUND)
-        val satPerByte = sendPo.gas?.toLong() ?: rpcClient.getSatPerByte()
+        val satPerByte = sendPo.gas?.toLong() ?: rpcClient.getSatPerByte(chainType)
         log("开始${chainType}转币 设置satPerByte${satPerByte}")
         val fee = omniUtils.calculateFee(utxos.size, 2, satPerByte)
         val totalAmount = sendPo.amount!!.multiply(BigDecimal.TEN.pow(8)).toLong() + fee
@@ -816,24 +829,6 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         return utxos
     }
 
-
-    private fun getUtxosFromTokenViewApi(symbol: String, address: String): ArrayList<BitcoinTransaction.UTXO> {
-        val utxos = ArrayList<BitcoinTransaction.UTXO>()
-        val url = "http://www.tokenview.com:8088/unspent/${symbol}/${address}/1/${Int.MAX_VALUE}"
-        val node = restTemplate.getForObject(url, JsonNode::class.java)
-        node["data"]?.forEach {
-            val utxo = BitcoinTransaction.UTXO(
-                it["txid"].textValue(),
-                it["index"].intValue(),
-                (it["value"].decimalValue() * BigDecimal.TEN.pow(8)).toLong(),
-                address,
-                it[""].textValue(),
-                "0/0"
-            )
-            utxos.add(utxo)
-        }
-        return utxos
-    }
 
     private fun getUtxosFromBlockCypherApi(symbol: String, address: String): ArrayList<BitcoinTransaction.UTXO> {
         val utxos = ArrayList<BitcoinTransaction.UTXO>()
@@ -1162,7 +1157,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
     }
 
 
-    val obj = ObjectMapper()
+    val obj = JsonMapper.builder().build()
 
     @Autowired
     lateinit var restTemplate: RestTemplate

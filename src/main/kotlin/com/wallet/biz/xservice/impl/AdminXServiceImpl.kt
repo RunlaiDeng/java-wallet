@@ -4,7 +4,7 @@ import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.service.*
 import com.wallet.biz.xservice.AdminXService
 import com.wallet.entity.domain.*
-import org.apache.commons.codec.digest.Md5Crypt
+import com.wallet.biz.utils.OperatorPasswords
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
 
@@ -20,10 +20,17 @@ class AdminXServiceImpl : AdminXService {
     }
 
     override fun login(name: String, password: String): String {
-        val user = userService.getByName(name) ?: throw BizException(-1, "用户名密码错误")
-        val enPass = Md5Crypt.md5Crypt(password.toByteArray(), user.salt, "")
-        if (user.password != enPass) throw BizException(-1, "用户名密码错误")
-        return user.accessToken
+        val invalid = { BizException(-1, "用户名密码错误") }
+        val user = userService.getByName(name) ?: throw invalid()
+        val encoded = user.password ?: throw invalid()
+        if (!OperatorPasswords.matches(password, encoded, user.salt)) throw invalid()
+        val accessToken = user.accessToken?.takeIf(String::isNotBlank) ?: throw invalid()
+        if (!OperatorPasswords.isModern(encoded)) {
+            user.password = OperatorPasswords.encode(password)
+            user.salt = null
+            userService.save(user)
+        }
+        return accessToken
     }
 
     override fun getWhiteList(): List<White> {
@@ -140,6 +147,5 @@ class AdminXServiceImpl : AdminXService {
     @Autowired lateinit var addressService: AddressService
     @Autowired lateinit var configService: ConfigService
     @Autowired lateinit var userService: UserService
-    @Autowired lateinit var cacheService: com.wallet.biz.cache.CacheService
     @Autowired lateinit var whiteService: WhiteService
 }

@@ -6,6 +6,7 @@ import com.wallet.biz.domain.dict.KeyType
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.domain.po.*
 import com.wallet.biz.domain.vo.AddressVo
+import com.wallet.biz.utils.AmountUnits
 import com.wallet.hsm.env.KeyStoreProperties
 import com.wallet.hsm.xservice.HsmXService
 import org.consenlabs.tokencore.foundation.utils.MnemonicUtil
@@ -19,7 +20,6 @@ import org.consenlabs.tokencore.wallet.transaction.EthereumTransaction
 import org.consenlabs.tokencore.wallet.transaction.TxSignResult
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
-import java.math.BigDecimal
 import java.math.BigInteger
 
 /** 
@@ -39,7 +39,14 @@ class HsmXServiceImpl : HsmXService {
         }
     }
 
+    private fun requireEnabled() {
+        if (!keyStoreProperties.enabled) {
+            throw BizException(ErrorCode.ERROR_PARAM.code, "Local keystore is disabled")
+        }
+    }
+
     private fun deriveWallet(chainType: String): Wallet {
+        requireEnabled()
         val chainTypes = ArrayList<String>()
         chainTypes.add(chainType)
         return identity.deriveWalletsByMnemonics(
@@ -50,12 +57,13 @@ class HsmXServiceImpl : HsmXService {
     }
 
     override fun signBitcoinTransaction(signBitcoinPo: SignBitcoinPo): TxSignResult {
+        requireEnabled()
         val wallet = WalletManager.mustFindWalletById(signBitcoinPo.walletId)
         val bitcoinTransaction = BitcoinTransaction(
             signBitcoinPo.toAddress,
             0,
-            signBitcoinPo.amount!!.multiply(BigDecimal.TEN.pow(8)).toLong(),
-            signBitcoinPo.fee!!.multiply(BigDecimal.TEN.pow(8)).toLong(),
+            AmountUnits.signedLong(signBitcoinPo.amount, 8, "amount"),
+            AmountUnits.signedLong(signBitcoinPo.fee, 8, "fee"),
             signBitcoinPo.utxos
         )
         val chainIdStr = signBitcoinPo.chainId ?: walletProperties.tokencore.bitcoinChainId
@@ -67,13 +75,14 @@ class HsmXServiceImpl : HsmXService {
     }
 
     override fun signEthereumTransaction(signEthereumPo: SignEthereumPo): TxSignResult {
+        requireEnabled()
         val wallet = WalletManager.mustFindWalletById(signEthereumPo.walletId)
         val ethereumTransaction = EthereumTransaction(
             signEthereumPo.nonce!!.toBigInteger(),
-            signEthereumPo.gasPrice!!.multiply(BigDecimal.TEN.pow(9)).toBigInteger(),
+            AmountUnits.uint256(signEthereumPo.gasPrice, 9, "gasPrice"),
             BigInteger.valueOf(signEthereumPo.gasLimit!!),
             signEthereumPo.toAddress,
-            signEthereumPo.amount!!.multiply(BigDecimal.TEN.pow(18)).toBigInteger(),
+            AmountUnits.uint256(signEthereumPo.amount, 18, "amount"),
             signEthereumPo.data
         )
         val chainIdStr = signEthereumPo.chainId ?: walletProperties.tokencore.ethereumChainId
@@ -85,6 +94,7 @@ class HsmXServiceImpl : HsmXService {
     }
 
     override fun signEosTransaction(signEosPo: SignEosPo): TxSignResult {
+        requireEnabled()
         val wallet = WalletManager.mustFindWalletById(signEosPo.walletId)
         val eosTransaction = EOSTransaction(
             signEosPo.signParam,
@@ -98,12 +108,13 @@ class HsmXServiceImpl : HsmXService {
     }
 
     override fun signUsdtTransaction(signUsdtPo: SignUsdtPo): TxSignResult {
+        requireEnabled()
         val wallet = WalletManager.mustFindWalletById(signUsdtPo.walletId)
         val bitcoinTransaction = BitcoinTransaction(
             signUsdtPo.toAddress,
             0,
-            signUsdtPo.amount!!.multiply(BigDecimal.TEN.pow(8)).toLong(),
-            signUsdtPo.fee!!.multiply(BigDecimal.TEN.pow(8)).toLong(),
+            AmountUnits.signedLong(signUsdtPo.amount, 8, "amount"),
+            AmountUnits.signedLong(signUsdtPo.fee, 8, "fee"),
             signUsdtPo.utxos
         )
         val chainIdStr = signUsdtPo.chainId ?: walletProperties.tokencore.bitcoinChainId
@@ -115,13 +126,14 @@ class HsmXServiceImpl : HsmXService {
     }
 
     override fun signUsdtCollectTransaction(signUsdtCollectPo: SignUsdtCollectPo): TxSignResult {
+        requireEnabled()
         val wallet = WalletManager.mustFindWalletById(signUsdtCollectPo.walletId)
         val feeProviderWallet = WalletManager.mustFindWalletById(signUsdtCollectPo.feeProviderWalletId)
         val bitcoinTransaction = BitcoinTransaction(
             signUsdtCollectPo.toAddress,
             0,
-            signUsdtCollectPo.amount!!.multiply(BigDecimal.TEN.pow(8)).toLong(),
-            signUsdtCollectPo.fee!!.multiply(BigDecimal.TEN.pow(8)).toLong(),
+            AmountUnits.signedLong(signUsdtCollectPo.amount, 8, "amount"),
+            AmountUnits.signedLong(signUsdtCollectPo.fee, 8, "fee"),
             signUsdtCollectPo.utxos
         )
         val chainIdStr = signUsdtCollectPo.chainId ?: walletProperties.tokencore.bitcoinChainId
@@ -133,6 +145,7 @@ class HsmXServiceImpl : HsmXService {
     }
 
     override fun importWallet(importWalletPo: ImportWalletPo): AddressVo {
+        requireEnabled()
         ChainType.validate(importWalletPo.chain)
         val name: String
         val path: String
@@ -215,6 +228,7 @@ class HsmXServiceImpl : HsmXService {
     }
 
     override fun exportWallet(walletId: String, type: Int): String {
+        requireEnabled()
         return when (type) {
             KeyType.PRIVATE -> WalletManager.exportPrivateKey(walletId, keyStoreProperties.password)
             KeyType.MNEMONIC -> WalletManager.exportMnemonic(walletId, keyStoreProperties.password).mnemonic

@@ -3,8 +3,8 @@ package com.wallet.biz.rpc
 import com.wallet.biz.domain.DecodedTransferInput
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.utils.BasicUtils
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import org.consenlabs.tokencore.foundation.utils.NumericUtil
 import org.slf4j.LoggerFactory
 import org.springframework.web.client.RestTemplate
@@ -77,7 +77,7 @@ class TrxApi(val url: String, val restTemplate: RestTemplate) {
         val signatureHex = NumericUtil.bytesToHex(sigBytes)
 
         val signedTx = obj.createObjectNode()
-        signedTx.set<JsonNode>("raw_data", transaction["raw_data"])
+        signedTx.set("raw_data", transaction["raw_data"] ?: error("Missing transaction payload"))
         signedTx.put("raw_data_hex", rawDataHex)
         signedTx.put("txID", txId)
         val sigArray = signedTx.putArray("signature")
@@ -227,5 +227,5 @@ class TrxApi(val url: String, val restTemplate: RestTemplate) {
         return get("https://apilist.tronscan.org/api/transaction-info?hash=$txid")
     }
 
-    private val obj = ObjectMapper()
+    private val obj = JsonMapper.builder().build()
 }

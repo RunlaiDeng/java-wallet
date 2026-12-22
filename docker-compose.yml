@@ -1,36 +1,39 @@
-version: '3.8'
-
 services:
   mysql:
-    image: mysql:8.0
+    image: mysql:8.4
     environment:
-      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-devpassword}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
       MYSQL_DATABASE: wallet_db
-    ports:
-      - "3306:3306"
+      MYSQL_USER: wallet
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
     volumes:
       - mysql_data:/var/lib/mysql
+      - ./db/wallet_db.sql:/docker-entrypoint-initdb.d/001-wallet.sql:ro
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
-      interval: 10s
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
 
   app:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    build: .
     ports:
-      - "8080:8080"
+      - "127.0.0.1:${WALLET_PORT:-8080}:8080"
     environment:
-      SERVER_PORT: 8080
-      DB_URL: jdbc:mysql://mysql:3306/wallet_db?allowMultiQueries=true&useSSL=false&characterEncoding=UTF-8&autoReconnect=true
-      DB_USERNAME: root
-      DB_PASSWORD: ${DB_PASSWORD:-devpassword}
-      WALLET_KEYSTORE_PASSWORD: ${WALLET_KEYSTORE_PASSWORD:-change-me}
+      SERVER_ADDRESS: 0.0.0.0
+      DB_URL: jdbc:mysql://mysql:3306/wallet_db
+      DB_USERNAME: wallet
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      WALLET_SCHEDULER_ENABLED: "false"
+      WALLET_KEYSTORE_ENABLED: "false"
+      WALLET_WITHDRAW_ENABLED: "false"
+      WALLET_KEY_EXPORT_ENABLED: "false"
     depends_on:
       mysql:
         condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   mysql_data:

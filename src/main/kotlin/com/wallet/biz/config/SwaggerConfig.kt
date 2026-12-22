@@ -21,7 +21,7 @@ open class SwaggerConfig {
                     .title("Java-Wallet API")
                     .description("Multi-chain cryptocurrency wallet REST API")
                     .version("3.0.0")
-                    .license(License().name("Apache 2.0").url("http://www.apache.org/licenses/LICENSE-2.0.html"))
+                    .license(License().name("MIT").url("https://opensource.org/license/mit"))
             )
             .addSecurityItem(SecurityRequirement().addList(securitySchemeName))
             .components(

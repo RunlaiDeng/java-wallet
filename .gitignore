@@ -39,3 +39,7 @@ nginx/
 *.p12
 *.jks
 *.keystore
+
+.kotlin/
+/data/
+.attach_pid*

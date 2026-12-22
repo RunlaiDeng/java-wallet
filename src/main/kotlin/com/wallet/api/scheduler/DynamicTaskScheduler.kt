@@ -7,12 +7,15 @@ import com.wallet.biz.handler.service.SendFeeService
 import com.wallet.biz.handler.service.SynService
 import com.wallet.api.service.RuntimeConfigService
 import jakarta.annotation.PostConstruct
+import jakarta.annotation.PreDestroy
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.slf4j.LoggerFactory
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler
 import org.springframework.stereotype.Component
 import java.time.Duration
 
 @Component
+@ConditionalOnProperty(prefix = "wallet.scheduler", name = ["enabled"], havingValue = "true")
 class DynamicTaskScheduler(
     private val cacheService: CacheService,
     private val synService: SynService,
@@ -44,11 +47,18 @@ class DynamicTaskScheduler(
         }
     }
 
+    @PreDestroy
+    fun stop() {
+        scheduler.shutdown()
+    }
+
     private fun register(name: String, intervalKey: SysConfigKey, enabledKey: SysConfigKey, task: () -> Unit) {
         scheduler.scheduleWithFixedDelay({
-            val enabled = readEnabled(name, enabledKey)
-            if (!enabled) return@scheduleWithFixedDelay
-            runCatching(task).onFailure { log.error("dynamic task {} failed: {}", name, it.message) }
+            try {
+                if (readEnabled(name, enabledKey)) task()
+            } catch (e: Exception) {
+                log.error("wallet scheduled task {} failed ({})", name, e.javaClass.simpleName)
+            }
         }, Duration.ofMillis(readInterval(name, intervalKey)))
     }
 
@@ -69,6 +79,13 @@ class DynamicTaskScheduler(
             "sweep" -> cfg?.sweepIntervalMs
             "fee" -> cfg?.feeSupplyIntervalMs
             else -> null
-        } ?: (cacheService.getSysConfig(fallbackKey).toLongOrNull() ?: fallbackKey.defaultValue.toLong())
+        }.let { configured ->
+            val default = fallbackKey.defaultValue.toLong()
+            val interval = configured ?: cacheService.getSysConfig(fallbackKey).toLongOrNull() ?: default
+            if (interval < 1000) {
+                log.warn("Ignoring interval under one second for wallet task {}; using default", name)
+                default
+            } else interval
+        }
     }
 }

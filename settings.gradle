@@ -1,1 +1,18 @@
+pluginManagement {
+  repositories {
+    mavenCentral()
+    gradlePluginPortal()
+  }
+}
+
 rootProject.name = 'java-wallet'
+
+// Explicit, local-only candidate integration check. Published dependency is the default.
+def tokencoreCheckout = providers.gradleProperty('tokencoreCheckout').orNull
+if (tokencoreCheckout != null) {
+  includeBuild(file(tokencoreCheckout)) {
+    dependencySubstitution {
+      substitute module('com.github.galaxyscitech:tokencore') using project(':')
+    }
+  }
+}

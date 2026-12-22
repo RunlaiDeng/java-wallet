@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component
 @Component
 class DbOp {
 
-    fun select(sql: String, vararg args: Any): List<Map<String, Any>> {
+    fun select(sql: String, vararg args: Any): List<Map<String, Any?>> {
         return if (args.isEmpty()) {
             jdbcTemplate.queryForList(sql)
         } else {

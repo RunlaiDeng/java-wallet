@@ -1,68 +1,78 @@
 package com.wallet.biz.rpc
 
 import com.wallet.biz.dict.SysConfigKey
+import com.wallet.biz.domain.dict.ErrorCode
+import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.rpc.BitcoinFork.*
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 import org.consenlabs.tokencore.wallet.model.ChainType
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestTemplate
 import wf.bitcoin.javabitcoindrpcclient.BitcoinJSONRPCClient
-import java.math.BigInteger
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 @Component
 class RpcClient {
 
     private val logger = LoggerFactory.getLogger(RpcClient::class.java)
 
-    @Volatile
-    private var lastGasPrice = 90
-
-    @Volatile
-    private var lastSatPerByte = 35L
-
     fun getGasPrice(): Int {
-        return try {
-            val rpc = ethRpc()
-            val gasPrice = rpc.ethGasPrice().send().gasPrice.divide(BigInteger.TEN.pow(9)).toInt()
-            lastGasPrice = gasPrice
-            gasPrice
-        } catch (e: Exception) {
-            logger.warn("Failed to get gas price from node: ${e.message}")
-            val fallbackUrl = cacheService.getSysConfig(SysConfigKey.ETH_GAS_FALLBACK_URL).trim()
-            if (fallbackUrl.isBlank()) {
-                logger.warn("ETH_GAS_FALLBACK_URL empty; using cached gas gwei: $lastGasPrice")
-                return lastGasPrice
-            }
-            try {
-                val gasLevel = cacheService.getSysConfig(SysConfigKey.ETH_GAS_LEVEL)
-                val gasProp = cacheService.getSysConfig(SysConfigKey.GAS_PROP).toBigDecimal()
-                val node = restTemplate.getForObject(fallbackUrl, JsonNode::class.java)
-                val gasPrice = (node!![gasLevel].decimalValue() * gasProp).toInt() / 10
-                lastGasPrice = gasPrice
-                gasPrice
-            } catch (e2: Exception) {
-                logger.warn("Gas price fallback HTTP failed: ${e2.message}; using cached value: $lastGasPrice")
-                lastGasPrice
-            }
+        val nodePrice = runCatching {
+            val response = ethRpc().ethGasPrice().send()
+            require(!response.hasError())
+            response.gasPrice.toBigDecimal().movePointLeft(9).positiveInt()
+        }.getOrNull()
+        if (nodePrice != null) return nodePrice
+
+        val fallback = cacheService.getSysConfig(SysConfigKey.ETH_GAS_FALLBACK_URL).trim()
+        if (fallback.isNotEmpty()) {
+            val estimate = runCatching {
+                val level = cacheService.getSysConfig(SysConfigKey.ETH_GAS_LEVEL)
+                val scale = configuredFeeMultiplier()
+                val response = restTemplate.getForObject(fallback, JsonNode::class.java)
+                require(response != null && response.path(level).isNumber)
+                response.path(level).decimalValue().multiply(scale).movePointLeft(1).positiveInt()
+            }.getOrNull()
+            if (estimate != null) return estimate
+        }
+        throw BizException(ErrorCode.ERROR_PARAM.code, "Ethereum gas estimate unavailable; supply a reviewed gas price")
+    }
+
+    fun getSatPerByte(chainType: String = ChainType.BITCOIN, targetBlocks: Int? = null): Long {
+        val blocks = targetBlocks ?: when (cacheService.getSysConfig(SysConfigKey.BTC_GAS_LEVEL)) {
+            "hourFee" -> 6
+            "halfHourFee" -> 3
+            else -> 2
+        }
+        return runCatching {
+            val result = bitcoinStyleRpc(chainType).estimateSmartFee(blocks)
+            val rate = result.feeRate() ?: error("Node supplied no fee estimate")
+            feeRateToSatPerVByte(rate, configuredFeeMultiplier())
+        }.getOrElse {
+            throw BizException(ErrorCode.ERROR_PARAM.code, "Node fee estimate unavailable; supply a reviewed fee rate")
         }
     }
 
-    fun getSatPerByte(): Long {
-        return try {
-            val gasLevel = cacheService.getSysConfig(SysConfigKey.BTC_GAS_LEVEL)
-            val gasProp = cacheService.getSysConfig(SysConfigKey.GAS_PROP).toBigDecimal()
-            val node = restTemplate.getForObject(
-                "https://bitcoinfees.earn.com/api/v1/fees/recommended",
-                JsonNode::class.java
-            )
-            val satPerByte = (node!![gasLevel].decimalValue() * gasProp).toLong()
-            lastSatPerByte = satPerByte
-            satPerByte
-        } catch (e: Exception) {
-            logger.warn("Failed to get BTC fee estimate, using cached value: $lastSatPerByte")
-            lastSatPerByte
+    private fun configuredFeeMultiplier(): BigDecimal {
+        val configured = cacheService.getSysConfig(SysConfigKey.GAS_PROP).trim()
+        val value = if (configured.isEmpty()) BigDecimal.ONE else configured.toBigDecimal()
+        require(value.signum() > 0 && value <= BigDecimal.ONE)
+        return value
+    }
+
+    private fun BigDecimal.positiveInt(): Int {
+        require(signum() > 0)
+        return setScale(0, RoundingMode.CEILING).intValueExact()
+    }
+
+    companion object {
+        /** Node fee is coin/kvirtual-byte; wallet legacy API accepts base unit per virtual byte. */
+        internal fun feeRateToSatPerVByte(rate: BigDecimal, multiplier: BigDecimal): Long {
+            require(rate.signum() > 0 && multiplier.signum() > 0)
+            return rate.movePointRight(5).multiply(multiplier).setScale(0, RoundingMode.CEILING).longValueExact()
         }
     }
 

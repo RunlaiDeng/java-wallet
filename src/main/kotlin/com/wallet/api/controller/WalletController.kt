@@ -6,6 +6,7 @@ import com.wallet.biz.domain.po.*
 import com.wallet.biz.domain.vo.TransactionLogVo
 import com.wallet.biz.xservice.WalletXService
 import com.wallet.entity.domain.Deposit
+import jakarta.servlet.http.HttpServletResponse
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import org.consenlabs.tokencore.wallet.model.ChainType
@@ -104,7 +105,8 @@ class WalletController {
 
     @PostMapping("export_wallet")
     @Operation(summary = "导出私钥/助记词", description = "比特币只能导入导出助记词 |私钥${KeyType.PRIVATE}|助记词${KeyType.MNEMONIC}")
-    fun exportWallet(@RequestParam walletCode: String, @RequestParam type: Int): TokenResponse<String> {
+    fun exportWallet(@RequestParam walletCode: String, @RequestParam type: Int, response: HttpServletResponse): TokenResponse<String> {
+        response.setHeader("Cache-Control", "no-store")
         val exportWalletPo = ExportWalletPo()
         exportWalletPo.walletCode = walletCode
         exportWalletPo.type = type

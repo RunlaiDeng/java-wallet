@@ -1,12 +1,17 @@
 package com.wallet.hsm.controller
 
+import com.wallet.biz.config.WalletProperties
+import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.dict.TokenResponse
+import com.wallet.biz.domain.exception.BizException
+import jakarta.servlet.http.HttpServletResponse
 import com.wallet.biz.domain.po.*
 import com.wallet.biz.domain.vo.AddressVo
 import com.wallet.hsm.env.KeyStoreProperties
 import com.wallet.hsm.xservice.HsmXService
 import org.consenlabs.tokencore.wallet.WalletManager
 import org.consenlabs.tokencore.wallet.transaction.TxSignResult
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.web.bind.annotation.*
 
@@ -16,6 +21,7 @@ import org.springframework.web.bind.annotation.*
  */
 @RestController
 @RequestMapping("hsm")
+@ConditionalOnProperty(prefix = "keystore", name = ["enabled"], havingValue = "true")
 class HsmController {
 
     @PostMapping("deriveWallets")
@@ -60,7 +66,11 @@ class HsmController {
     }
 
     @GetMapping("export_wallet/{walletId}/{type}")
-    fun exportWallet(@PathVariable walletId: String, @PathVariable type: Int): TokenResponse<String> {
+    fun exportWallet(@PathVariable walletId: String, @PathVariable type: Int, response: HttpServletResponse): TokenResponse<String> {
+        if (!walletProperties.operations.keyExportEnabled) {
+            throw BizException(ErrorCode.ERROR_PARAM.code, "Key export is disabled")
+        }
+        response.setHeader("Cache-Control", "no-store")
         return TokenResponse(hsmXService.exportWallet(walletId, type))
     }
 
@@ -93,6 +103,8 @@ class HsmController {
         return TokenResponse(list)
     }
 
+    @Autowired
+    lateinit var walletProperties: WalletProperties
     @Autowired
     lateinit var hsmXService: HsmXService
     @Autowired
