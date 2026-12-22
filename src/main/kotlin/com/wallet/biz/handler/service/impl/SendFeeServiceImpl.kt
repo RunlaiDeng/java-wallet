@@ -6,6 +6,7 @@ import com.wallet.biz.dict.WithType
 import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.dict.KeyType
 import com.wallet.biz.domain.exception.BizException
+import com.wallet.biz.outbound.EvmOutboundGateway
 import com.wallet.biz.request.HsmRequest
 import com.wallet.biz.rpc.RpcClient
 import com.wallet.biz.service.TokenService
@@ -13,13 +14,13 @@ import com.wallet.biz.xservice.WalletXService
 import com.wallet.biz.handler.service.SendFeeService
 import com.wallet.biz.service.WaitCollectService
 import com.wallet.biz.utils.ETHUtils
+import com.wallet.biz.utils.EvmWithdrawalBudget
 import com.wallet.biz.utils.TRONUtils
 import com.wallet.entity.domain.Token
 import com.wallet.entity.domain.WaitCollect
 import org.consenlabs.tokencore.wallet.model.ChainType
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
-import org.web3j.protocol.core.DefaultBlockParameterName
 import java.lang.Exception
 import java.math.BigDecimal
 
@@ -29,94 +30,37 @@ import java.math.BigDecimal
 @Service
 class SendFeeServiceImpl : SendFeeService{
 
-    override fun sendFeeETH() {
-        
-        
-        val rpc = rpcClient.ethRpc()
-        val walletToken = Token()
-        walletToken.chainType = ChainType.ETHEREUM
-        
-        tokenService.getByBean(walletToken).forEach { token ->
-            val walletWaitCollect = WaitCollect()
-            walletWaitCollect.chainType = ChainType.ETHEREUM
-            walletWaitCollect.tokenSymbol = token.tokenSymbol
-            
-            val list = waitCollectService.getByBean(walletWaitCollect)
-            list.forEach loop@{
-                if (it.sendFee == 0) {
-                    
-                    val gasPrice = rpcClient.getGasPrice()
-                    
-                    val waitCollectAddr = cacheService.getAdminAddress(AddressAdminKey.ETH_COLLECT).random().address
-                    val gasLimit = token.gasLimit?:0L
-                    
-                    val f = WaitCollect()
-                    f.address=it.address
-                    f.chainType=it.chainType
-                    //解决多个待归集的列表只发一笔手续费的bug
-                    val needFeeTimes=waitCollectService.getByBean(f).size
-                    val fee = BigDecimal(gasPrice).multiply(BigDecimal.TEN.pow(9)).multiply(
-                        BigDecimal(gasLimit).multiply(BigDecimal(needFeeTimes))
+    override fun sendFeeETH() = evmOutbound.open().use { network ->
+        val tokens = tokenService.getByBean(Token().apply { chainType = ChainType.ETHEREUM })
+        tokens.forEach { token ->
+            val pending = WaitCollect().apply { chainType = ChainType.ETHEREUM; tokenSymbol = token.tokenSymbol }
+            waitCollectService.getByBean(pending).forEach fund@{ row ->
+                if (row.sendFee != 0) return@fund
+                val gasPrice = rpcClient.getGasPrice(network.rpc)
+                val gasLimit = token.gasLimit
+                    ?: throw BizException(ErrorCode.ERROR_PARAM.code, "Token gas limit must be configured")
+                val count = waitCollectService.getByBean(WaitCollect().apply {
+                    address = row.address
+                    chainType = row.chainType
+                }).size
+                if (count <= 0) return@fund
+                val required = EvmWithdrawalBudget.maximumFeeWei(gasPrice, gasLimit).multiply(count.toBigInteger())
+                val recipientBalance = ethUtils.getBalanceWei(network.rpc, row.address)
+                if (recipientBalance < required) {
+                    val amount = required.subtract(recipientBalance).toBigDecimal().movePointLeft(18)
+                    val source = cacheService.getAdminAddress(AddressAdminKey.ETH_GAS).firstOrNull()
+                        ?: throw BizException(ErrorCode.ADDRESS_NOT_FOUND)
+                    EvmWithdrawalBudget.requireNative(amount, ethUtils.getBalanceWei(network.rpc, source.address), gasPrice, 21000L)
+                    val hash = evmOutbound.submit(
+                        network, source.address, source.walletCode, row.address, amount, gasPrice, 21000L, null
                     )
-
-                    
-                    val balance =
-                        rpc.handleError(rpc.ethGetBalance(it.address, DefaultBlockParameterName.PENDING).send())
-                            .balance
-                    if (balance < fee.toBigInteger()) {
-
-                        val reduceAmount = fee.subtract(BigDecimal(balance)).divide(BigDecimal.TEN.pow(18))
-                        val sendAddrAdmin = cacheService.getAdminAddress(AddressAdminKey.ETH_GAS).firstOrNull()
-                            ?: throw BizException(
-                                ErrorCode.ADDRESS_NOT_FOUND
-                            )
-                        
-                        val walletCode = sendAddrAdmin.walletCode
-                        
-                        val sendNonce =
-                            rpc.ethGetTransactionCount(sendAddrAdmin.address, DefaultBlockParameterName.PENDING).send()
-                                .transactionCount.toInt()
-                        
-                        
-                        val txSignResult = hsmRequest.signEthtransaction(
-                            ChainType.ETHEREUM,
-                            sendNonce,
-                            reduceAmount,
-                            BigDecimal(rpcClient.getGasPrice()),
-                            21000L,
-                            it.address,
-                            walletCode,
-                            ""
-                        )
-                        
-                        try {
-                            
-                            rpc.handleError(rpc.ethSendRawTransaction("0x" + txSignResult.signedTx).send())
-                        } catch (e: Exception) {
-                            
-                            return@loop
-                        }
-                        
-                        walletXService.saveWithReocord(
-                            reduceAmount,
-                            txSignResult.txHash,
-                            it.address,
-                            sendAddrAdmin.address,
-                            WithType.SEND_FEE,
-                            ChainType.ETHEREUM,
-                            ""
-                        )
-                    } else {
-
-                    }
-                    it.sendFee = 1
-                    it.sendFeeGasPrice = gasPrice
-                    
-                    waitCollectService.save(it)
+                    walletXService.saveWithReocord(amount, hash, row.address, source.address, WithType.SEND_FEE, ChainType.ETHEREUM, "")
                 }
+                row.sendFee = 1
+                row.sendFeeGasPrice = gasPrice
+                waitCollectService.save(row)
             }
         }
-        
     }
 
     override fun sendFeeTRX() {
@@ -170,6 +114,9 @@ class SendFeeServiceImpl : SendFeeService{
             }
         }
     }
+
+    @Autowired
+    lateinit var evmOutbound: EvmOutboundGateway
 
     @Autowired
     lateinit var walletXService: WalletXService

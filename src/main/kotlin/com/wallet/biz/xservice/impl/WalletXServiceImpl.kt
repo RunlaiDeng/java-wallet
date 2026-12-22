@@ -13,6 +13,7 @@ import com.wallet.biz.domain.po.*
 import com.wallet.biz.domain.vo.BTCScript
 import com.wallet.biz.domain.vo.TransactionLogVo
 import com.wallet.biz.domain.vo.TransactionVo
+import com.wallet.biz.outbound.EvmOutboundGateway
 import com.wallet.biz.outbound.WithdrawalPolicyGuard
 import com.wallet.biz.request.HsmRequest
 import com.wallet.biz.rpc.RpcClient
@@ -44,7 +45,6 @@ import org.web3j.abi.datatypes.Address
 import org.web3j.abi.datatypes.Bool
 import org.web3j.abi.datatypes.Function
 import org.web3j.abi.datatypes.generated.Uint256
-import org.web3j.protocol.core.DefaultBlockParameterName
 import wf.bitcoin.javabitcoindrpcclient.BitcoinJSONRPCClient
 import wf.bitcoin.javabitcoindrpcclient.BitcoindRpcClient
 import java.math.BigDecimal
@@ -334,6 +334,9 @@ open class WalletXServiceImpl : WalletXService, LogService() {
 
     @Autowired
     lateinit var withdrawalPolicyGuard: WithdrawalPolicyGuard
+
+    @Autowired
+    lateinit var evmOutbound: EvmOutboundGateway
 
     override fun send(sendPo: SendPo): String {
         if (!walletProperties.operations.withdrawEnabled) {
@@ -627,128 +630,42 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         rpcClient.dashRpc().importAddress(address, "wallet", false)
     }
 
-    private fun sendERC20(sendPo: SendPo): String {
-        log(
-            "开始${ChainType.ETHEREUM} 代币${sendPo.symbol} 转币 转出地址:${sendPo.from} 转入地址:${sendPo.to} 数量:${sendPo.amount}"
-        )
-        log(
-            "获得${ChainType.ETHEREUM} RPC"
-        )
-        val walletToken = Token()
-        walletToken.tokenSymbol = sendPo.symbol
-        walletToken.chainType = ChainType.ETHEREUM
-        val token =
-            walletTokenService.getByBean(walletToken).firstOrNull() ?: throw BizException(ErrorCode.NO_THIS_SYMBOL)
-        log(
-            "获得${ChainType.ETHEREUM} 代币${sendPo.symbol}配置"
-        )
-        val sendAddr = sendPo.from!!
-        val gasPrice = sendPo.gas ?: rpcClient.getGasPrice()
+    private fun sendERC20(sendPo: SendPo): String = evmOutbound.open().use { network ->
+        val token = walletTokenService.getByBean(Token().apply {
+            tokenSymbol = sendPo.symbol
+            chainType = ChainType.ETHEREUM
+        }).firstOrNull() ?: throw BizException(ErrorCode.NO_THIS_SYMBOL)
+        val from = checkNotNull(sendPo.from)
+        val to = checkNotNull(sendPo.to)
+        val amount = checkNotNull(sendPo.amount)
+        val contract = token.tokenAddress ?: throw BizException(ErrorCode.NO_THIS_SYMBOL)
+        val gasPrice = sendPo.gas ?: rpcClient.getGasPrice(network.rpc)
         val gasLimit = sendPo.gasLimit ?: token.gasLimit
             ?: throw BizException(ErrorCode.ERROR_PARAM.code, "Token gas limit must be configured")
-        val decimals = ethUtils.getWithdrawalTokenDecimals(token.tokenAddress)
-        val tokenBalance = ethUtils.getWithdrawalTokenBalance(token.tokenAddress, sendAddr)
-        val nativeBalanceWei = ethUtils.getBalanceWei(sendAddr)
-        val atomicAmount = EvmWithdrawalBudget.requireToken(
-            sendPo.amount, decimals, tokenBalance, nativeBalanceWei, gasPrice, gasLimit
+        val decimals = ethUtils.getWithdrawalTokenDecimals(network.rpc, contract)
+        val tokenBalance = ethUtils.getWithdrawalTokenBalance(network.rpc, contract, from)
+        val nativeBalance = ethUtils.getBalanceWei(network.rpc, from)
+        val atomic = EvmWithdrawalBudget.requireToken(amount, decimals, tokenBalance, nativeBalance, gasPrice, gasLimit)
+        val hash = evmOutbound.submit(
+            network, from, checkNotNull(sendPo.fromWalletCode), contract, BigDecimal.ZERO, gasPrice, gasLimit,
+            ethUtils.createContractTransferData(atomic, to)
         )
-        val data = ethUtils.createContractTransferData(atomicAmount, sendPo.to!!)
-        val ethNonce = cacheService.getETHNonce(sendAddr)
-        val rpc = rpcClient.ethRpc()
-
-        log("开始${ChainType.ETHEREUM} 代币${sendPo.symbol} 转币 gasPrice为${gasPrice} gasLimit为${gasLimit}")
-
-        log("进行${ChainType.ETHEREUM} 代币${sendPo.symbol} 交易签名")
-        val txSignResult = hsmRequest.signEthtransaction(
-            ChainType.ETHEREUM,
-            ethNonce.nonce,
-            BigDecimal.ZERO,
-            BigDecimal(gasPrice),
-            gasLimit,
-            token.tokenAddress,
-            sendPo.fromWalletCode!!,
-            data
-        )
-
-        try {
-            log("进行${ChainType.ETHEREUM} 代币${sendPo.symbol} 交易签名")
-            rpc.handleError(rpc.ethSendRawTransaction("0x" + txSignResult.signedTx).send())
-        } catch (e: Exception) {
-            ethNonce.nonce = rpc.ethGetTransactionCount(sendAddr, DefaultBlockParameterName.PENDING).send()
-                .transactionCount.toInt()
-            log("${ChainType.ETHEREUM}转币失败，将转出地址${sendAddr}nonce修正为${ethNonce.nonce}")
-            log("${ChainType.ETHEREUM}转币失败，失败原因:${e.message}")
-            throw e
-        }
-        saveWithReocord(
-            sendPo.amount!!,
-            txSignResult.txHash,
-            sendPo.to!!,
-            sendAddr,
-            WithType.SEND,
-            ChainType.ETHEREUM,
-            sendPo.symbol!!
-        )
-        log("${ChainType.ETHEREUM} 代币${sendPo.symbol} 转币成功 保存转币记录到数据库")
-        ethNonce.nonce++
-        return txSignResult.txHash
+        saveWithReocord(amount, hash, to, from, WithType.SEND, ChainType.ETHEREUM, checkNotNull(sendPo.symbol))
+        hash
     }
 
-    private fun sendETH(
-        sendPo: SendPo
-    ): String {
-        log(
-            "开始${ChainType.ETHEREUM}转币 转出地址:${sendPo.from} 转入地址:${sendPo.to} 数量:${sendPo.amount}"
-        )
-        log(
-            "获得${ChainType.ETHEREUM} RPC"
-        )
-
-        val sendAddr = sendPo.from!!
-
-        val gasPrice = sendPo.gas ?: rpcClient.getGasPrice()
+    private fun sendETH(sendPo: SendPo): String = evmOutbound.open().use { network ->
+        val from = checkNotNull(sendPo.from)
+        val to = checkNotNull(sendPo.to)
+        val amount = checkNotNull(sendPo.amount)
+        val gasPrice = sendPo.gas ?: rpcClient.getGasPrice(network.rpc)
         val gasLimit = sendPo.gasLimit ?: 21000L
-        val nativeBalanceWei = ethUtils.getBalanceWei(sendAddr)
-        EvmWithdrawalBudget.requireNative(sendPo.amount, nativeBalanceWei, gasPrice, gasLimit)
-        val ethNonce = cacheService.getETHNonce(sendAddr)
-        val rpc = rpcClient.ethRpc()
-        log("开始${ChainType.ETHEREUM}转币 设置gasPrice为${gasPrice} gasLimit为${gasLimit}")
-        log("开始${ChainType.ETHEREUM}转币 转出nonce为${ethNonce.nonce}")
-        log("正在签名中")
-        val txSignResult = hsmRequest.signEthtransaction(
-            ChainType.ETHEREUM,
-            ethNonce.nonce,
-            sendPo.amount!!,
-            BigDecimal(gasPrice),
-            gasLimit,
-            sendPo.to!!,
-            sendPo.fromWalletCode!!,
-            sendPo.data
+        EvmWithdrawalBudget.requireNative(amount, ethUtils.getBalanceWei(network.rpc, from), gasPrice, gasLimit)
+        val hash = evmOutbound.submit(
+            network, from, checkNotNull(sendPo.fromWalletCode), to, amount, gasPrice, gasLimit, sendPo.data
         )
-
-        try {
-            log("${ChainType.ETHEREUM} 推送已签名交易到节点")
-            rpc.handleError(rpc.ethSendRawTransaction("0x" + txSignResult.signedTx).send())
-        } catch (e: Exception) {
-            ethNonce.nonce = rpc.ethGetTransactionCount(sendAddr, DefaultBlockParameterName.PENDING).send()
-                .transactionCount.toInt()
-            log("${ChainType.ETHEREUM}转币失败，将转出地址${sendAddr}nonce修正为${ethNonce.nonce}")
-            log("${ChainType.ETHEREUM}转币失败，失败原因:${e.message}")
-            throw e
-        }
-
-        saveWithReocord(
-            sendPo.amount!!,
-            txSignResult.txHash,
-            sendPo.to!!,
-            sendAddr,
-            WithType.SEND,
-            ChainType.ETHEREUM,
-            ""
-        )
-        log("${ChainType.ETHEREUM}转币成功 保存转币记录到数据库")
-        ethNonce.nonce++
-        return txSignResult.txHash
+        saveWithReocord(amount, hash, to, from, WithType.SEND, ChainType.ETHEREUM, "")
+        hash
     }
 
     private fun sendBTCOrFork(

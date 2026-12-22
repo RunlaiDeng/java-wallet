@@ -7,6 +7,7 @@ import com.wallet.biz.domain.dict.KeyType
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.domain.po.*
 import com.wallet.biz.domain.vo.AddressVo
+import com.wallet.biz.outbound.EvmOutboundFields
 import com.wallet.biz.utils.AmountUnits
 import com.wallet.hsm.env.KeyStoreProperties
 import com.wallet.hsm.xservice.HsmXService
@@ -80,18 +81,19 @@ class HsmXServiceImpl : HsmXService {
 
     override fun signEthereumTransaction(signEthereumPo: SignEthereumPo): TxSignResult {
         requireEnabled()
+        val chainId = EvmOutboundFields.requireConfiguredChain(walletProperties.tokencore.ethereumChainId, signEthereumPo.chainId)
+        val nonce = EvmOutboundFields.nonce(signEthereumPo.nonce)
         val wallet = WalletManager.mustFindWalletById(signEthereumPo.walletId)
         val ethereumTransaction = EthereumTransaction(
-            signEthereumPo.nonce!!.toBigInteger(),
+            nonce,
             AmountUnits.uint256(signEthereumPo.gasPrice, 9, "gasPrice"),
             BigInteger.valueOf(signEthereumPo.gasLimit!!),
             signEthereumPo.toAddress,
             AmountUnits.uint256(signEthereumPo.amount, 18, "amount"),
             signEthereumPo.data
         )
-        val chainIdStr = signEthereumPo.chainId ?: walletProperties.tokencore.ethereumChainId
         return ethereumTransaction.signTransaction(
-            chainIdStr,
+            chainId.toString(),
             keyStoreProperties.password,
             wallet
         )

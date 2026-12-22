@@ -5,6 +5,7 @@ import tools.jackson.databind.ObjectMapper
 import com.wallet.biz.config.WalletProperties
 import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.exception.BizException
+import com.wallet.biz.outbound.EvmOutboundFields
 import com.wallet.biz.domain.po.SignBitcoinPo
 import com.wallet.biz.domain.po.SignEthereumPo
 import com.wallet.biz.domain.po.SignUsdtCollectPo
@@ -52,6 +53,8 @@ class ChainSigningService(
     }
 
     fun signEthereum(chainType: String, po: SignEthereumPo): TxSignResult {
+        po.chainId = EvmOutboundFields.requireConfiguredChain(walletProperties.tokencore.ethereumChainId, po.chainId).toString()
+        po.nonce = EvmOutboundFields.nonce(po.nonce)
         val tc = { hsmXService.signEthereumTransaction(po) }
         return if (resolveBackend(chainType) == SigningBackend.TOKENCORE) tc()
         else timed(chainType) { postExternal(chainType, "signEthereum", po, tc) }
@@ -83,7 +86,13 @@ class ChainSigningService(
         val body = objectMapper.createObjectNode().apply {
             put("chainType", chainType)
             put("kind", kind)
-            set("payload", objectMapper.valueToTree<JsonNode>(payload))
+            val wire = objectMapper.valueToTree<JsonNode>(payload)
+            if (payload is SignEthereumPo && wire is tools.jackson.databind.node.ObjectNode) {
+                val nonce = checkNotNull(payload.nonce)
+                // Retain legacy numeric JSON inside the exact range of a JS consumer.
+                if (EvmOutboundFields.requiresStringNonce(nonce)) wire.put("nonce", nonce.toString())
+            }
+            set("payload", wire)
         }
         val response = client.post()
             .uri("$base/v1/sign")

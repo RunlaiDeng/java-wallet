@@ -9,6 +9,7 @@ import org.consenlabs.tokencore.wallet.transaction.TxSignResult
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
+import java.math.BigInteger
 
 /** 
  * Created by pie on 2019-04-13 16: 01. 
@@ -60,7 +61,8 @@ class HsmRequest {
 
     fun signEthtransaction(
         chainType: String,
-        nonce: Int,
+        chainId: String,
+        nonce: BigInteger,
         amount: BigDecimal,
         gasPrice: BigDecimal,
         gasLimit: Long,
@@ -73,6 +75,7 @@ class HsmRequest {
         signEthereumPo.amount = amount
         signEthereumPo.toAddress = toAddress
         signEthereumPo.nonce = nonce
+        signEthereumPo.chainId = chainId
         signEthereumPo.gasPrice = gasPrice
         signEthereumPo.data = data
         signEthereumPo.gasLimit = gasLimit

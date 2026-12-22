@@ -89,3 +89,40 @@ charge. Only a pre-sign cancellation refunds the original day; signing,
 network timeout and a reorganization never do. Existing v1 requests still
 reject configured positive daily caps until a production adapter provides
 authority, canonical asset identity, a trusted UTC clock and complete routing.
+
+## Legacy EVM network and signing boundary
+
+The native/token withdrawal, native/token collection and fee-funding routes
+share one gateway. It validates the configured chain identifier with
+[`eth_chainId` (EIP-695)](https://eips.ethereum.org/EIPS/eip-695) on the
+same RPC client used for the balance, pending nonce, and write paths.
+It rechecks identity before signing and before a write. Node identity here
+means the reported chain ID of the configured RPC endpoint; it is not an
+independent consensus or canonical-chain attestation.
+
+Nonces are exact integers and values outside the valid transaction range of
+[EIP-2681](https://eips.ethereum.org/EIPS/eip-2681) are refused. External
+signers retain numeric JSON for values inside the safe integer range; larger
+nonces are decimal strings. The signer receives the validated decimal chain
+ID. The pinned Tokencore RC12 legacy
+[EIP-155](https://eips.ethereum.org/EIPS/eip-155) encoder uses signed Int
+arithmetic for its recovery value, so the current gateway refuses configured
+chain IDs above 1,073,741,805.
+
+Before a write, the wallet checks the output of either configured signer
+against the expected network, source, recipient, nonce, amount, data, and
+gas fields using the existing Web3j implementation. It calculates the hash
+from the exact validated bytes and checks any reported hash. Only legacy
+EIP-155 envelopes are accepted by these legacy gas-price routes; this does
+not enable EIP-1559, a new network, or any production signer.
+
+In a single wallet process, sends for the same network/account are serialized.
+A missing, rejected, mismatched or timed-out write response is conservatively
+treated as uncertain and further attempts from that account are refused for
+the life of that process; a pending nonce change is not evidence that the
+original payment did or did not happen. Before restarting or retrying,
+an operator must independently reconcile the transaction. This stop is not
+durable and is not shared between processes. The previously tested durable
+ledger remains disconnected, and a matching RPC hash is not mined inclusion,
+confirmed delivery, or a settlement guarantee. Existing production flags
+remain off by default.

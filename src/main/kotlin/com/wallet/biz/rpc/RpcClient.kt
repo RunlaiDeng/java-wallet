@@ -19,9 +19,11 @@ class RpcClient {
 
     private val logger = LoggerFactory.getLogger(RpcClient::class.java)
 
-    fun getGasPrice(): Int {
+    fun getGasPrice(): Int = gasPrice { ethRpc() }
+    fun getGasPrice(rpc: EthRpc): Int = gasPrice { rpc }
+    private fun gasPrice(rpc: () -> EthRpc): Int {
         val nodePrice = runCatching {
-            val response = ethRpc().ethGasPrice().send()
+            val response = rpc().ethGasPrice().send()
             require(!response.hasError())
             response.gasPrice.toBigDecimal().movePointLeft(9).positiveInt()
         }.getOrNull()

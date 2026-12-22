@@ -7,7 +7,6 @@ import com.wallet.biz.domain.PageEntity
 import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.domain.po.CreateHotAddressPo
-import com.wallet.biz.rpc.RpcClient
 import com.wallet.biz.service.*
 import com.wallet.biz.xservice.WalletXService
 import com.wallet.entity.domain.*
@@ -15,9 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.cache.annotation.Cacheable
 import org.springframework.context.annotation.Lazy
 import org.springframework.stereotype.Service
-import org.web3j.protocol.core.DefaultBlockParameterName
 import jakarta.annotation.PostConstruct
-import kotlin.collections.HashMap
 
 /** 
  * Created by pie on 2020/7/24 18: 27. 
@@ -37,27 +34,6 @@ open class CacheServiceImpl : com.wallet.biz.cache.CacheService {
 
     @Autowired
     lateinit var walletProperties: WalletProperties
-
-    val map = HashMap<String, EthNonce>()
-
-    override fun getETHNonce(address: String): EthNonce {
-        val rpc = rpcClient.ethRpc()
-        var value = map[address]
-        if (value == null) {
-            val ethNonce = EthNonce()
-            ethNonce.nonce = rpc.handleError(
-                    rpc.ethGetTransactionCount(
-                            address,
-                            DefaultBlockParameterName.PENDING
-                    ).send()
-            ).transactionCount.toInt()
-            map[address] = ethNonce
-            value = ethNonce
-        }
-        return value
-    }
-
-    class EthNonce(var nonce: Int = 0)
 
     override fun getSysConfig(key: SysConfigKey): String {
         return cacheService.findAllSysConfig()[key.name] ?: ""
@@ -164,10 +140,6 @@ open class CacheServiceImpl : com.wallet.biz.cache.CacheService {
     @Autowired
     @Lazy
     lateinit var walletXService: WalletXService
-
-    @Autowired
-    @Lazy
-    lateinit var rpcClient: RpcClient
 
     @Autowired
     lateinit var walletTokenService: TokenService

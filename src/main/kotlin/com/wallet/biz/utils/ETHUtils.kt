@@ -3,6 +3,7 @@ package com.wallet.biz.utils
 import com.wallet.biz.domain.DecodedTransferInput
 import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.exception.BizException
+import com.wallet.biz.rpc.EthRpc
 import com.wallet.biz.rpc.RpcClient
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
@@ -39,8 +40,7 @@ class ETHUtils {
         return FunctionEncoder.encode(function)
     }
 
-    private fun ethCall(functionName: String, contractAddress: String, params: List<Type<*>>): String? {
-        val rpc = rpcClient.ethRpc()
+    private fun ethCall(functionName: String, contractAddress: String, params: List<Type<*>>, rpc: EthRpc = rpcClient.ethRpc()): String? {
         val data = createViewFunctionData(functionName, params)
         return rpc.handleError(
             rpc.ethCall(
@@ -93,22 +93,23 @@ class ETHUtils {
 
     fun getBalance(address: String): BigDecimal = getBalanceWei(address).toBigDecimal().divide(BigDecimal.TEN.pow(18))
 
-    fun getBalanceWei(address: String): BigInteger {
-        val rpc = rpcClient.ethRpc()
+    fun getBalanceWei(address: String): BigInteger = getBalanceWei(rpcClient.ethRpc(), address)
+
+    fun getBalanceWei(rpc: EthRpc, address: String): BigInteger {
         return rpc.handleError(
             rpc.ethGetBalance(address, DefaultBlockParameterName.PENDING).send()
         ).balance
     }
 
     /** Outgoing transactions must not assume zero decimals when token metadata is missing. */
-    fun getWithdrawalTokenDecimals(contractAddress: String): Int {
-        val value = decodeWithdrawalWord(ethCall("decimals", contractAddress, emptyList()))
+    fun getWithdrawalTokenDecimals(rpc: EthRpc, contractAddress: String): Int {
+        val value = decodeWithdrawalWord(ethCall("decimals", contractAddress, emptyList(), rpc))
         if (value.bitLength() > 8) throw invalidWithdrawalWord()
         return value.toInt()
     }
 
-    fun getWithdrawalTokenBalance(contractAddress: String, address: String): BigInteger =
-        decodeWithdrawalWord(ethCall("balanceOf", contractAddress, listOf(Address(address))))
+    fun getWithdrawalTokenBalance(rpc: EthRpc, contractAddress: String, address: String): BigInteger =
+        decodeWithdrawalWord(ethCall("balanceOf", contractAddress, listOf(Address(address)), rpc))
 
     internal fun decodeWithdrawalWord(value: String?): BigInteger {
         if (value == null || !abiWord.matches(value)) throw invalidWithdrawalWord()

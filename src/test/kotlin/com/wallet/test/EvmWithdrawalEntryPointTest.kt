@@ -1,128 +1,273 @@
 package com.wallet.test
 
+import com.sun.net.httpserver.HttpServer
 import com.wallet.biz.cache.CacheService
 import com.wallet.biz.config.WalletProperties
+import com.wallet.biz.dict.AddressAdminKey
 import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.domain.po.SendPo
+import com.wallet.biz.domain.po.SignEthereumPo
+import com.wallet.biz.handler.service.impl.CollectServiceImpl
+import com.wallet.biz.handler.service.impl.SendFeeServiceImpl
+import com.wallet.biz.outbound.EvmOutboundGateway
 import com.wallet.biz.outbound.WithdrawalPolicyGuard
+import com.wallet.biz.request.HsmRequest
+import com.wallet.biz.rpc.RpcClient
 import com.wallet.biz.service.AddressService
 import com.wallet.biz.service.TokenService
+import com.wallet.biz.service.WaitCollectService
+import com.wallet.biz.signing.ChainSigningService
 import com.wallet.biz.utils.ETHUtils
 import com.wallet.biz.xservice.impl.WalletXServiceImpl
 import com.wallet.entity.domain.Address
+import com.wallet.entity.domain.AddressAdmin
 import com.wallet.entity.domain.Token
+import com.wallet.entity.domain.WaitCollect
+import com.wallet.hsm.xservice.HsmXService
 import com.wallet.repository.WalletChainConfigRepository
 import com.wallet.repository.WalletWithdrawConfigRepository
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.net.InetSocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
 import org.assertj.core.api.Assertions.assertThat
 import org.consenlabs.tokencore.wallet.model.ChainType
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.mockito.Mockito.mock
-import org.mockito.Mockito.verifyNoInteractions
-import org.mockito.Mockito.`when`
+import org.springframework.web.client.RestClient
+import tools.jackson.databind.json.JsonMapper
 
-/** Calls the actual withdrawal service entry point with local mocks; never opens an RPC or signer. */
+/** Actual wallet/scheduler entry points, read-only local RPC fixture, a substitute that never signs. */
 class EvmWithdrawalEntryPointTest {
-    private val nativeFee = BigInteger("21000000000000")
     private val from = "0x0000000000000000000000000000000000000001"
     private val recipient = "0x0000000000000000000000000000000000000002"
-    private val tokenContract = "0x0000000000000000000000000000000000000003"
+    private val contract = "0x0000000000000000000000000000000000000003"
+    private val gasFee = BigInteger("21000000000000")
+    private val bigNonce = BigInteger("9007199254740993")
+    private val mapper = JsonMapper.builder().build()
 
     @Test
-    fun `actual native route rejects balance covering only fee before nonce or signing`() {
-        val wallet = mockedWallet(nativeWei = nativeFee)
-        val error = assertThrows<BizException> { wallet.send(request(null, BigDecimal("0.000000000000000001"))) }
-        assertThat(error.code).isEqualTo(ErrorCode.INSUFFICIENT_BALANCE.code)
-        verifyNoInteractions(wallet.cacheService)
+    fun `native principal plus fee resolves exact boundary without requesting nonce on insufficient funds`() {
+        Bench(balance = gasFee).use {
+            reject(it, ErrorCode.INSUFFICIENT_BALANCE) { it.withdraw(false, "0.000000000000000001") }
+            assertThat(it.calls).doesNotContain("eth_getTransactionCount")
+        }
+        Bench(balance = gasFee.add(BigInteger.ONE)).use {
+            assertThat(assertThrows<IllegalStateException> { it.withdraw(false, "0.000000000000000001") })
+                .isSameAs(it.stop)
+        }
     }
 
     @Test
-    fun `actual ERC20 route rejects insufficient token balance even with native gas`() {
-        val wallet = mockedWallet(nativeFee, tokenUnits = BigInteger("1999999"))
-        val error = assertThrows<BizException> { wallet.send(request("FIXTURE", BigDecimal("2"))) }
-        assertThat(error.code).isEqualTo(ErrorCode.INSUFFICIENT_BALANCE.code)
-        verifyNoInteractions(wallet.cacheService)
+    fun `token withdrawal rejects insufficient principal or native gas before asking nonce`() {
+        Bench(tokenUnits = BigInteger("1999999")).use {
+            reject(it, ErrorCode.INSUFFICIENT_BALANCE) { it.withdraw(true, "2") }
+            assertThat(it.calls).doesNotContain("eth_getTransactionCount")
+        }
+        Bench(balance = gasFee.subtract(BigInteger.ONE)).use {
+            reject(it, ErrorCode.INSUFFICIENT_BALANCE) { it.withdraw(true, "2") }
+            assertThat(it.calls).doesNotContain("eth_getTransactionCount")
+        }
     }
 
     @Test
-    fun `actual ERC20 route rejects insufficient wei even with exact token principal`() {
-        val wallet = mockedWallet(nativeFee.subtract(BigInteger.ONE), tokenUnits = BigInteger("2000000"))
-        val error = assertThrows<BizException> { wallet.send(request("FIXTURE", BigDecimal("2"))) }
-        assertThat(error.code).isEqualTo(ErrorCode.INSUFFICIENT_BALANCE.code)
-        verifyNoInteractions(wallet.cacheService)
+    fun `token withdrawal never truncates a fractional atomic unit`() {
+        Bench().use { b -> reject(b, ErrorCode.ERROR_PARAM) { b.withdraw(true, "1.23456789") } }
     }
 
     @Test
-    fun `actual ERC20 route requires representable atomic units before signing`() {
-        val wallet = mockedWallet(nativeFee, tokenUnits = BigInteger("2000000"))
-        val error = assertThrows<BizException> { wallet.send(request("FIXTURE", BigDecimal("1.23456789"))) }
-        assertThat(error.code).isEqualTo(ErrorCode.ERROR_PARAM.code)
-        verifyNoInteractions(wallet.cacheService)
+    fun `all five actual paths fail before signing or balance reads on mismatched network`() {
+        for (route in 0..4) Bench(chainResponse = { "0x1" }).use { b ->
+            reject(b, ErrorCode.API_NETWORK_BUSY) { b.spend(route) }
+            assertThat(b.calls).containsExactly("eth_chainId")
+        }
     }
 
     @Test
-    fun `exact Native principal plus fee boundary reaches nonce stage but not signer or network`() {
-        val wallet = mockedWallet(nativeFee.add(BigInteger.ONE))
-        val stop = IllegalStateException("test stops at nonce stage")
-        `when`(wallet.cacheService.getETHNonce(from)).thenThrow(stop)
-        assertThat(assertThrows<IllegalStateException> {
-            wallet.send(request(null, BigDecimal("0.000000000000000001")))
-        }).isSameAs(stop)
+    fun `all five paths hand the same full width nonce and verified chain to their signer substitute`() {
+        for (route in 0..4) Bench().use { b ->
+            assertThat(assertThrows<IllegalStateException> { b.spend(route) }).isSameAs(b.stop)
+            val saw = b.captured.get()
+            assertThat(saw.chainId).isEqualTo("11155111")
+            assertThat(saw.nonce).isEqualTo(bigNonce)
+            assertThat(b.calls.count { it == "eth_chainId" }).isGreaterThanOrEqualTo(3)
+            assertThat(b.calls).doesNotContain("eth_sendRawTransaction")
+        }
     }
 
-    private fun mockedWallet(nativeWei: BigInteger, tokenUnits: BigInteger? = null) = WalletXServiceImpl().apply {
-        walletProperties = WalletProperties().also { it.operations.withdrawEnabled = true }
-        withdrawalPolicyGuard = WithdrawalPolicyGuard(
-            mock(WalletChainConfigRepository::class.java), mock(WalletWithdrawConfigRepository::class.java)
-        )
-        addressService = mock(AddressService::class.java) { call ->
-            check(call.method.name == "findByBean")
-            listOf(Address().apply {
-                address = from
-                walletCode = "fixture-wallet-no-keys"
-                chainType = ChainType.ETHEREUM
+    @Test
+    fun `nonce at EIP terminal boundary or invalid node quantity stops before signing`() {
+        for (response in listOf("0xffffffffffffffff", "0x00", "not-a-quantity")) Bench(nonceResponse = response).use { b ->
+            assertThrows<BizException> { b.spend(0) }
+            assertThat(b.captured.get()).isNull()
+            assertThat(b.calls).doesNotContain("eth_sendRawTransaction")
+        }
+    }
+
+    @Test
+    fun `changed node chain before signing stops and an oversized legacy chain never opens RPC`() {
+        Bench(chainResponse = { attempt -> if (attempt < 3) "0xaa36a7" else "0x1" }).use { b ->
+            reject(b, ErrorCode.API_NETWORK_BUSY) { b.spend(0) }
+            assertThat(b.calls).contains("eth_getTransactionCount")
+        }
+        Bench(configured = "1073741806").use { b ->
+            reject(b, ErrorCode.ERROR_PARAM) { b.spend(0) }
+            assertThat(b.calls).isEmpty()
+        }
+    }
+
+    private fun reject(b: Bench, code: ErrorCode, action: () -> Unit) {
+        assertThat(assertThrows<BizException>(executable = action).code).isEqualTo(code.code)
+        assertThat(b.captured.get()).isNull()
+        assertThat(b.calls).doesNotContain("eth_sendRawTransaction")
+    }
+
+    private inner class Bench(
+        private val balance: BigInteger = BigInteger("5000000000000000000"),
+        private val tokenUnits: BigInteger = BigInteger("2000000"),
+        private val nonceResponse: String = "0x" + bigNonce.toString(16),
+        private val configured: String = "11155111",
+        private val chainResponse: (Int) -> String = { "0xaa36a7" }
+    ) : AutoCloseable {
+        val captured = AtomicReference<SignEthereumPo>()
+        val calls = CopyOnWriteArrayList<String>()
+        val stop = IllegalStateException("signer substitute stops before signing")
+        private val failure = AtomicReference<Throwable>()
+        private val fixture = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        private val props = WalletProperties().apply {
+            operations.withdrawEnabled = true
+            tokencore.ethereumChainId = configured
+        }
+        private val token = Token().apply {
+            chainType = ChainType.ETHEREUM
+            tokenSymbol = "FIXTURE"
+            tokenAddress = contract
+            gasLimit = 21000L
+            minCollect = BigDecimal("0.001")
+        }
+        private val admin = mock(CacheService::class.java) { call ->
+            when (call.method.name) {
+                "getSysConfig" -> "http://127.0.0.1:${fixture.address.port}/"
+                "getWalletToken" -> token
+                "getAdminAddress" -> listOf(AddressAdmin().apply {
+                    address = if (call.getArgument<AddressAdminKey>(0) == AddressAdminKey.ETH_GAS) from else recipient
+                    walletCode = "local-fixture"
+                })
+                else -> error("Unexpected fixture cache operation")
+            }
+        }
+        private val rpc = RpcClient().apply { cacheService = admin }
+        private val ethereum = ETHUtils().apply { rpcClient = rpc }
+        private val chains = mock(WalletChainConfigRepository::class.java)
+        private val address = mock(AddressService::class.java) { listOf(Address().apply {
+            address = from
+            walletCode = "local-fixture"
+        }) }
+        private val tokens = mock(TokenService::class.java) { listOf(token) }
+        private val hsm = mock(HsmXService::class.java) { invocation ->
+            check(invocation.method.name == "signEthereumTransaction")
+            captured.set(invocation.getArgument(0))
+            throw stop
+        }
+        private val gateway = EvmOutboundGateway(rpc, props, HsmRequest().apply {
+            chainSigningService = ChainSigningService(hsm, chains, props, mapper, RestClient.create())
+        })
+
+        init {
+            fixture.createContext("/") { exchange ->
+                exchange.use {
+                    try {
+                        val input = mapper.readTree(exchange.requestBody.bufferedReader().readText())
+                        val method = input.get("method").asString()
+                        calls.add(method)
+                        val params = input.get("params")
+                        val result = when (method) {
+                            "eth_chainId" -> chainResponse(calls.count { it == method })
+                            "eth_getTransactionCount" -> nonceResponse.also {
+                                check(params.get(0).asString() == from && params.get(1).asString() == "pending")
+                            }
+                            "eth_getBalance" -> if (params.get(0).asString() == recipient) "0x0" else "0x" + balance.toString(16)
+                            "eth_gasPrice" -> "0x3b9aca00"
+                            "eth_call" -> {
+                                val data = params.get(0).get("data").asString()
+                                val number = when {
+                                    data.startsWith("0x313ce567") -> BigInteger.valueOf(6)
+                                    data.startsWith("0x70a08231") -> tokenUnits
+                                    else -> error("Unexpected read-only fixture ABI")
+                                }
+                                "0x" + number.toString(16).padStart(64, '0')
+                            }
+                            else -> error("No broadcast is implemented by the read-only fixture")
+                        }
+                        val response = """{"jsonrpc":"2.0","id":${input.get("id").asLong()},"result":"$result"}""".toByteArray()
+                        exchange.responseHeaders.set("Content-Type", "application/json")
+                        exchange.sendResponseHeaders(200, response.size.toLong())
+                        exchange.responseBody.write(response)
+                    } catch (e: Throwable) {
+                        failure.set(e)
+                        exchange.sendResponseHeaders(500, -1)
+                    }
+                }
+            }
+            fixture.start()
+        }
+
+        fun withdraw(asset: Boolean, amount: String = "1"): String {
+            val wallet = WalletXServiceImpl().apply {
+                walletProperties = props
+                evmOutbound = gateway
+                rpcClient = rpc
+                ethUtils = ethereum
+                withdrawalPolicyGuard = WithdrawalPolicyGuard(chains, mock(WalletWithdrawConfigRepository::class.java))
+                addressService = address
+                walletTokenService = tokens
+            }
+            return wallet.send(SendPo().apply {
+                chain = ChainType.ETHEREUM
+                from = this@EvmWithdrawalEntryPointTest.from
+                to = recipient
+                this.amount = amount.toBigDecimal()
+                gas = 1
+                if (asset) symbol = "FIXTURE"
             })
         }
-        ethUtils = object : ETHUtils() {
-            override fun getBalanceWei(address: String): BigInteger {
-                check(address == from)
-                return nativeWei
-            }
 
-            override fun getWithdrawalTokenDecimals(contractAddress: String): Int {
-                check(contractAddress == tokenContract)
-                return 6
-            }
-
-            override fun getWithdrawalTokenBalance(contractAddress: String, address: String): BigInteger {
-                check(contractAddress == tokenContract && address == from)
-                return checkNotNull(tokenUnits)
+        fun spend(route: Int) {
+            when (route) {
+                0 -> withdraw(false)
+                1 -> withdraw(true)
+                2, 3 -> CollectServiceImpl().apply {
+                    evmOutbound = gateway
+                    rpcClient = rpc
+                    ethUtils = ethereum
+                    waitCollectService = pending(from, 1)
+                    cacheService = admin
+                    addressService = address
+                    walletTokenService = tokens
+                }.let { if (route == 2) it.collectETH() else it.collectERC() }
+                4 -> SendFeeServiceImpl().apply {
+                    evmOutbound = gateway
+                    rpcClient = rpc
+                    ethUtils = ethereum
+                    waitCollectService = pending(recipient, 0)
+                    cacheService = admin
+                    tokenService = tokens
+                }.sendFeeETH()
+                else -> error("Unknown fixture route")
             }
         }
-        cacheService = mock(CacheService::class.java)
-        walletTokenService = mock(TokenService::class.java) { call ->
-            check(call.method.name == "getByBean" && tokenUnits != null)
-            listOf(Token().apply {
-                chainType = ChainType.ETHEREUM
-                tokenSymbol = "FIXTURE"
-                tokenAddress = tokenContract
-                gasLimit = 21000L
-            })
-        }
-        // Deliberately do not initialize rpcClient or hsmRequest. Any attempt to
-        // reach one of them fails the test before network access is possible.
-    }
 
-    private fun request(token: String?, quantity: BigDecimal) = SendPo().apply {
-        chain = ChainType.ETHEREUM
-        from = this@EvmWithdrawalEntryPointTest.from
-        to = recipient
-        amount = quantity
-        symbol = token
-        gas = 1
-        gasLimit = 21000L
+        private fun pending(owner: String, fee: Int) = mock(WaitCollectService::class.java) { call ->
+            check(call.method.name == "getByBean")
+            listOf(WaitCollect().apply { address = owner; sendFee = fee; chainType = ChainType.ETHEREUM })
+        }
+
+        override fun close() {
+            fixture.stop(0)
+            failure.get()?.let { throw AssertionError("Local EVM fixture failed", it) }
+        }
     }
 }

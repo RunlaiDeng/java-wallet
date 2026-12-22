@@ -8,6 +8,7 @@ import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.dict.KeyType
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.handler.service.CollectService
+import com.wallet.biz.outbound.EvmOutboundGateway
 import com.wallet.biz.request.HsmRequest
 import com.wallet.biz.rpc.RpcClient
 import com.wallet.biz.service.AddressAdminService
@@ -15,6 +16,7 @@ import com.wallet.biz.service.AddressService
 import com.wallet.biz.service.TokenService
 import com.wallet.biz.service.WaitCollectService
 import com.wallet.biz.utils.ETHUtils
+import com.wallet.biz.utils.EvmWithdrawalBudget
 import com.wallet.biz.utils.OMNIUtils
 import com.wallet.biz.utils.TRONUtils
 import com.wallet.biz.xservice.WalletXService
@@ -27,7 +29,6 @@ import org.consenlabs.tokencore.wallet.model.ChainType
 import org.consenlabs.tokencore.wallet.network.BitcoinCashMainNetParams
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
-import org.web3j.protocol.core.DefaultBlockParameterName
 import wf.bitcoin.javabitcoindrpcclient.BitcoinJSONRPCClient
 import wf.bitcoin.javabitcoindrpcclient.BitcoindRpcClient
 import java.math.BigDecimal
@@ -207,178 +208,65 @@ class CollectServiceImpl : CollectService{
         
     }
 
-    override fun collectETH() {
-        
-        
-        val rpc = rpcClient.ethRpc()
-        val gasPrice = rpcClient.getGasPrice()
-        
+    override fun collectETH() = evmOutbound.open().use { network ->
+        val gasPrice = rpcClient.getGasPrice(network.rpc)
         val gasLimit = 21000L
-        
-        val fee = BigDecimal(gasPrice).multiply(BigDecimal.TEN.pow(9)).multiply(BigDecimal(gasLimit))
-        
-        val walletWaitCollect = WaitCollect()
-        walletWaitCollect.chainType = ChainType.ETHEREUM
-        walletWaitCollect.tokenSymbol = TokenSymbolKey.MUST_NULL
-        
-        val list = waitCollectService.getByBean(walletWaitCollect)
-        list.forEach loop@{
-            
-            val balance = rpc.handleError(rpc.ethGetBalance(it.address, DefaultBlockParameterName.PENDING).send())
-                .balance
-            
-            val token = cacheService.getWalletToken(ChainType.ETHEREUM, ChainType.ETHEREUM)
-            var minCollect = token.minCollect
-            
-
-            if (minCollect <= BigDecimal.ZERO) {
-                
-                minCollect = fee.divide(BigDecimal.TEN.pow(18))
-            }
-            if (balance < minCollect.multiply(BigDecimal.TEN.pow(18)).toBigInteger()) {
-                waitCollectService.clearByBean(it)
-                return@loop
-            }
-            val walletAddress = Address()
-            walletAddress.chainType = ChainType.ETHEREUM
-            walletAddress.address = it.address
-            val walletCode = addressService.findByBean(walletAddress).first().walletCode
-            
-            val waitCollectAddr = cacheService.getAdminAddress(AddressAdminKey.ETH_COLLECT).random().address
-            
-            val nonce =
-                rpc.ethGetTransactionCount(it.address, DefaultBlockParameterName.PENDING).send()
-                    .transactionCount.toInt()
-            
-            val realAmount = BigDecimal(balance).subtract(fee).divide(BigDecimal.TEN.pow(18))
-            
-            val txSignResult = hsmRequest.signEthtransaction(
-                ChainType.ETHEREUM,
-                nonce,
-                realAmount,
-                BigDecimal(gasPrice),
-                gasLimit,
-                waitCollectAddr,
-                walletCode,
-                ""
-            )
-            
-            try {
-                
-                rpc.handleError(rpc.ethSendRawTransaction("0x" + txSignResult.signedTx).send())
-            } catch (e: Exception) {
-                
-                return@loop
-            }
-            
-            waitCollectService.clearByBean(it)
-            
-            walletXservice.saveWithReocord(
-                realAmount,
-                txSignResult.txHash,
-                waitCollectAddr,
-                it.address,
-                WithType.COLLECT,
-                ChainType.ETHEREUM,
-                ""
-            )
-            
+        val fee = EvmWithdrawalBudget.maximumFeeWei(gasPrice, gasLimit)
+        val pending = WaitCollect().apply {
+            chainType = ChainType.ETHEREUM
+            tokenSymbol = TokenSymbolKey.MUST_NULL
         }
-        
+        waitCollectService.getByBean(pending).forEach { row ->
+            val balance = ethUtils.getBalanceWei(network.rpc, row.address)
+            val cfgMin = cacheService.getWalletToken(ChainType.ETHEREUM, ChainType.ETHEREUM).minCollect
+            val minimum = if (cfgMin.signum() > 0) cfgMin else fee.toBigDecimal().movePointLeft(18)
+            if (balance.toBigDecimal().movePointLeft(18) < minimum) {
+                waitCollectService.clearByBean(row)
+                return@forEach
+            }
+            val transfer = balance.subtract(fee)
+            if (transfer.signum() <= 0) return@forEach
+            val amount = transfer.toBigDecimal().movePointLeft(18)
+            val source = addressService.findByBean(Address().apply { chainType = ChainType.ETHEREUM; address = row.address }).first()
+            val destination = cacheService.getAdminAddress(AddressAdminKey.ETH_COLLECT).random().address
+            EvmWithdrawalBudget.requireNative(amount, balance, gasPrice, gasLimit)
+            val hash = evmOutbound.submit(network, row.address, source.walletCode, destination, amount, gasPrice, gasLimit, null)
+            waitCollectService.clearByBean(row)
+            walletXservice.saveWithReocord(amount, hash, destination, row.address, WithType.COLLECT, ChainType.ETHEREUM, "")
+        }
     }
 
-    override fun collectERC() {
-        
-        
-        val rpc = rpcClient.ethRpc()
-        
-        
-        val walletToken = Token()
-        walletToken.chainType = ChainType.ETHEREUM
-        walletTokenService.getByBean(walletToken).forEach { token ->
-            if(token.tokenAddress==null)return@forEach
-            val decimals = ethUtils.getETHContractDecimals(token.tokenAddress)
-            val walletWaitCollect = WaitCollect()
-            walletWaitCollect.chainType = ChainType.ETHEREUM
-            walletWaitCollect.tokenSymbol = token.tokenSymbol
-            
-            val list = waitCollectService.getByBean(walletWaitCollect)
-            list.forEach loop@{
-                
-                if (it.sendFee == 1) {
-                    val waitCollectAddr =
-                        cacheService.getAdminAddress(AddressAdminKey.ETH_COLLECT).random().address
-                    
-                    
-                    val gasPrice = it.sendFeeGasPrice ?: rpcClient.getGasPrice()
-                    
-                    val gasLimit = token.gasLimit
-                    
-                    val walletAddress = Address()
-                    walletAddress.chainType = ChainType.ETHEREUM
-                    walletAddress.address = it.address
-                    
-                    val walletCode = addressService.findByBean(walletAddress).first().walletCode
-                    
-
-                    val nonce = rpc.ethGetTransactionCount(it.address, DefaultBlockParameterName.PENDING).send()
-                        .transactionCount.toInt()
-                    
-                    val realAmount = ethUtils.getContractBalance(token.tokenAddress, it.address)
-                    
-                    var minCollect = token.minCollect
-                    
-                    if (minCollect <= BigDecimal.ZERO) {
-                        
-                        minCollect = BigDecimal("0.01")
-                    }
-                    if (realAmount < minCollect) {
-                        
-                        waitCollectService.clearByBean(it)
-                        return@loop
-                    }
-
-                    val data = walletXservice.ethContractTransferData(realAmount, waitCollectAddr, decimals)
-                    
-
-                    val txSignResult = hsmRequest.signEthtransaction(
-                        ChainType.ETHEREUM,
-                        nonce,
-                        BigDecimal.ZERO,
-                        BigDecimal(gasPrice),
-                        gasLimit,
-                        token.tokenAddress,
-                        walletCode,
-                        data
-                    )
-                    
-
-                    try {
-                        rpc.handleError(rpc.ethSendRawTransaction("0x" + txSignResult.signedTx).send())
-                    } catch (e: BizException) {
-                        
-                        return@loop
-                    }
-
-                    
-                    waitCollectService.clearByBean(it)
-                    
-                    walletXservice.saveWithReocord(
-                        realAmount,
-                        txSignResult.txHash,
-                        waitCollectAddr,
-                        it.address,
-                        WithType.COLLECT,
-                        ChainType.ETHEREUM,
-                        token.tokenSymbol
-                    )
-                    
+    override fun collectERC() = evmOutbound.open().use { network ->
+        val tokens = walletTokenService.getByBean(Token().apply { chainType = ChainType.ETHEREUM })
+        tokens.forEach { token ->
+            val contract = token.tokenAddress ?: return@forEach
+            val decimals = ethUtils.getWithdrawalTokenDecimals(network.rpc, contract)
+            val pending = WaitCollect().apply { chainType = ChainType.ETHEREUM; tokenSymbol = token.tokenSymbol }
+            waitCollectService.getByBean(pending).forEach collect@{ row ->
+                if (row.sendFee != 1) return@collect
+                val units = ethUtils.getWithdrawalTokenBalance(network.rpc, contract, row.address)
+                val amount = units.toBigDecimal().movePointLeft(decimals)
+                val minimum = if (token.minCollect.signum() > 0) token.minCollect else BigDecimal("0.01")
+                if (amount < minimum) {
+                    waitCollectService.clearByBean(row)
+                    return@collect
                 }
+                val gasPrice = row.sendFeeGasPrice ?: rpcClient.getGasPrice(network.rpc)
+                val gasLimit = token.gasLimit
+                    ?: throw BizException(ErrorCode.ERROR_PARAM.code, "Token gas limit must be configured")
+                val funds = ethUtils.getBalanceWei(network.rpc, row.address)
+                EvmWithdrawalBudget.requireToken(amount, decimals, units, funds, gasPrice, gasLimit)
+                val source = addressService.findByBean(Address().apply { chainType = ChainType.ETHEREUM; address = row.address }).first()
+                val destination = cacheService.getAdminAddress(AddressAdminKey.ETH_COLLECT).random().address
+                val hash = evmOutbound.submit(
+                    network, row.address, source.walletCode, contract, BigDecimal.ZERO, gasPrice, gasLimit,
+                    ethUtils.createContractTransferData(units, destination)
+                )
+                waitCollectService.clearByBean(row)
+                walletXservice.saveWithReocord(amount, hash, destination, row.address, WithType.COLLECT, ChainType.ETHEREUM, token.tokenSymbol)
             }
         }
-        
     }
-
 
     override fun collectTRX() {
         
@@ -655,6 +543,9 @@ class CollectServiceImpl : CollectService{
 
         }
     }
+
+    @Autowired
+    lateinit var evmOutbound: EvmOutboundGateway
 
     @Autowired
     lateinit var waitCollectService: WaitCollectService

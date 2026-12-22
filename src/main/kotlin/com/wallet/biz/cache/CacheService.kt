@@ -18,8 +18,6 @@ interface CacheService {
 
     fun findAllBlockHeight(): Map<String, Long>
 
-    fun getETHNonce(address: String): com.wallet.biz.cache.impl.CacheServiceImpl.EthNonce
-
     fun findAllWalletToken(): Map<String, Token>
 
     fun getWalletToken(chainType: String,tokenSymbol:String): Token

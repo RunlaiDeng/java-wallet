@@ -8,7 +8,7 @@ import java.math.BigInteger
  */
 class SignEthereumPo{
 
-    /** Optional tokencore chain id; default ETHEREUM_MAINNET in service */
+    /** Decimal chain ID; an explicit ID must match the signer configuration. */
     var chainId: String? = null
 
     var walletId: String? = null
@@ -21,7 +21,7 @@ class SignEthereumPo{
 
     var gasLimit:Long?=null
 
-    var nonce:Int?=null
+    var nonce:BigInteger?=null
 
     var data:String?=null
 
