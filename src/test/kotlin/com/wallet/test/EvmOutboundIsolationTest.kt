@@ -13,7 +13,11 @@ import com.wallet.hsm.xservice.HsmXService
 import com.wallet.repository.WalletChainConfigRepository
 import java.math.BigDecimal
 import java.net.InetSocketAddress
+import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.assertj.core.api.Assertions.assertThat
@@ -23,6 +27,7 @@ import org.junit.jupiter.api.assertThrows
 import org.mockito.Mockito.mock
 import org.springframework.web.client.RestClient
 import org.web3j.crypto.Credentials
+import org.web3j.crypto.Hash
 import org.web3j.crypto.RawTransaction
 import org.web3j.crypto.TransactionEncoder
 import org.web3j.utils.Numeric
@@ -54,7 +59,37 @@ class EvmOutboundIsolationTest {
         }
     }
 
-    private inner class Harness(private val changeAfterSigner: Boolean) : AutoCloseable {
+    @Test
+    fun `two concurrent calls on one account cannot sign the same pending nonce`() {
+        Harness(changeAfterSigner = false, acceptSyntheticWrite = true).use { b ->
+            val workers = Executors.newFixedThreadPool(2)
+            val start = CountDownLatch(1)
+            try {
+                val attempts = List(2) {
+                    workers.submit(Callable {
+                        check(start.await(5, TimeUnit.SECONDS))
+                        try {
+                            b.trySend()
+                            true
+                        } catch (e: BizException) {
+                            assertThat(e.message).contains("caught up")
+                            false
+                        }
+                    })
+                }
+                start.countDown()
+                assertThat(attempts.map { it.get(15, TimeUnit.SECONDS) }).containsExactlyInAnyOrder(true, false)
+                assertThat(b.signatures.get()).isEqualTo(1)
+                assertThat(b.calls.count { it == "eth_sendRawTransaction" }).isEqualTo(1)
+            } finally {
+                workers.shutdownNow()
+            }
+        }
+    }
+
+    private inner class Harness(
+        private val changeAfterSigner: Boolean, private val acceptSyntheticWrite: Boolean = false
+    ) : AutoCloseable {
         val calls = CopyOnWriteArrayList<String>()
         val signatures = AtomicInteger()
         private val checks = AtomicInteger()
@@ -93,11 +128,16 @@ class EvmOutboundIsolationTest {
                                 """{"jsonrpc":"2.0","id":$id,"result":"$c"}"""
                             }
                             "eth_getTransactionCount" -> {
-                                val n = if (calls.contains("eth_sendRawTransaction")) "0x100000002" else "0x100000001"
+                                val n = if (!acceptSyntheticWrite && calls.contains("eth_sendRawTransaction")) "0x100000002" else "0x100000001"
                                 """{"jsonrpc":"2.0","id":$id,"result":"$n"}"""
                             }
-                            // A synthetic error response only; this server never broadcasts.
-                            "eth_sendRawTransaction" -> """{"jsonrpc":"2.0","id":$id,"error":{"code":-32000,"message":"Synthetic ambiguous result"}}"""
+                            // Pure local responses only; the fixture has no blockchain.
+                            "eth_sendRawTransaction" -> if (acceptSyntheticWrite) {
+                                val hash = Numeric.toHexString(Hash.sha3(Numeric.hexStringToByteArray(query.get("params").get(0).asString())))
+                                """{"jsonrpc":"2.0","id":$id,"result":"$hash"}"""
+                            } else {
+                                """{"jsonrpc":"2.0","id":$id,"error":{"code":-32000,"message":"Synthetic ambiguous result"}}"""
+                            }
                             else -> error("Unexpected fixture RPC request")
                         }.toByteArray()
                         exchange.responseHeaders.set("Content-Type", "application/json")
