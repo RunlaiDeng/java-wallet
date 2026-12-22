@@ -1,0 +1,5 @@
+FROM eclipse-temurin:21-jre
+WORKDIR /wallet
+COPY wallet.jar ./wallet.jar
+USER 10001:10001
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/wallet/wallet.jar"]

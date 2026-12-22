@@ -1,50 +1,46 @@
-name: Wallet verification
+name: Wallet candidate verification
 
 on:
   push:
-    branches: [master, develop, 'upgrade/**']
-  pull_request:
-    branches: [master]
+    branches: [master, 'reliability/**']
 
 permissions:
   contents: read
 
 jobs:
-  verify:
+  verify-ack:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/wrapper-validation@v4
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew --no-daemon clean check bootJar
-      - uses: actions/upload-artifact@v4
-        with:
-          name: wallet-test-report
-          path: build/reports/tests/test
-          if-no-files-found: error
-
-  compose-smoke:
-    needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-      - name: Start the local-only service with a fresh MySQL schema
+      - name: Reproduce and verify the pinned unpublished Maven artifact
+        run: ./scripts/prepare-tokencore-candidate.sh
+      - name: Compile and test the exact candidate
         run: |
-          (
-            umask 077
-            printf 'MYSQL_ROOT_PASSWORD=%s\n' "$(openssl rand -hex 24)"
-            printf 'DB_PASSWORD=%s\n' "$(openssl rand -hex 24)"
-          ) > .env
-          docker compose config --quiet
-          docker compose up -d --build
-          curl --fail --retry 30 --retry-all-errors --retry-delay 3 http://127.0.0.1:8080/actuator/health
-          curl --fail http://127.0.0.1:8080/v3/api-docs -o /tmp/wallet-openapi.json
-      - name: Remove the disposable containers and database
+          set -euo pipefail
+          ./gradlew --no-daemon -PtokencoreCandidateZip=.wallet-candidate/tokencore-3.0.0-maven.zip clean check bootJar
+          jar=build/libs/java-wallet-3.0.0-dev.jar
+          actual="$(unzip -p "$jar" BOOT-INF/lib/tokencore-3.0.0.jar | sha256sum | cut -d' ' -f1)"
+          test "$actual" = d9e23af52a702c695566ad9665631038bbd6c8da15ef57af0a61b5090ad42cc9
+          if jar tf "$jar" | grep -E 'BOOT-INF/lib/(bitcoin-cash-converter-|FilecoinJ-|trident-0\.0\.3|okhttp-[23]\.|querydsl-jpa-5\.)'; then
+            echo 'Outdated dependency present in wallet JAR'; exit 1
+          fi
+      - uses: actions/upload-artifact@v4
         if: always()
-        run: docker compose down -v
+        with:
+          name: ack-test-report
+          path: build/test-results/test
+          if-no-files-found: ignore
+      - name: Exercise ACK on MySQL using the compiled JAR and a real app restart
+        run: bash .github/ci/test-deposit-ack-compose.sh
+      - name: Remove test containers and volume
+        if: always()
+        run: docker compose -f .github/ci/deposit-ack.compose.yml down -v

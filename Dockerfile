@@ -3,7 +3,10 @@ WORKDIR /wallet
 COPY gradlew settings.gradle build.gradle gradle.properties ./
 COPY gradle ./gradle
 COPY src ./src
-RUN ./gradlew --no-daemon bootJar && cp build/libs/java-wallet-*.jar /tmp/wallet.jar
+COPY LICENSE ./
+COPY licenses ./licenses
+COPY .wallet-candidate/tokencore-3.0.0-maven.zip /verified/tokencore-3.0.0-maven.zip
+RUN ./gradlew --no-daemon -PtokencoreCandidateZip=/verified/tokencore-3.0.0-maven.zip bootJar && cp build/libs/java-wallet-*.jar /tmp/wallet.jar
 
 FROM eclipse-temurin:21-jre
 WORKDIR /wallet

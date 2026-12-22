@@ -2,11 +2,14 @@
 
 单服务钱包后端，保留现有钱包、链查询、充值、提现和调度接口。默认是本地开发模式，不代表可托管真金或已验证所有链。详见 [English README](README.md)。
 
+构建使用固定、校验过的 Tokencore 候选制品，不是正式发行版。见[充值显式确认及候选构建说明](docs/DEPOSIT_DELIVERY.md)。
+
 ## 本地启动
 
-安装 Docker Compose v2，在新检出的目录里生成两套随机数据库密码：
+安装 JDK 21 和 Docker Compose v2，在新检出的目录里生成两套随机数据库密码：
 
 ```sh
+./scripts/prepare-tokencore-candidate.sh  # JDK 21; builds the pinned, SHA-verified core
 umask 077
 printf 'MYSQL_ROOT_PASSWORD=%s\nDB_PASSWORD=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env
 docker compose up -d --build

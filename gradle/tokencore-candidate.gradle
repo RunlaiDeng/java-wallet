@@ -1,0 +1,78 @@
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+def source = providers.gradleProperty('tokencoreCandidateZip').getOrElse('.wallet-candidate/tokencore-3.0.0-maven.zip')
+def pinnedArchive = new File(source).absolute ? new File(source) : new File(settingsDir, source)
+def pins = new Properties()
+new File(settingsDir, 'gradle/tokencore-candidate.properties').withInputStream { pins.load(it) }
+def version = pins.getProperty('version')
+def archiveHash = pins.getProperty('archiveSha256')
+def sha256 = { File p ->
+  def md = MessageDigest.getInstance('SHA-256')
+  p.withInputStream { input ->
+    byte[] buffer = new byte[16384]
+    int count
+    while ((count = input.read(buffer)) != -1) md.update(buffer, 0, count)
+  }
+  md.digest().encodeHex().toString()
+}
+if (!pinnedArchive.isFile() || pinnedArchive.length() > 20_000_000 || sha256(pinnedArchive) != archiveHash) {
+  throw new GradleException('Pinned Tokencore candidate missing or bad SHA-256. Run ./scripts/prepare-tokencore-candidate.sh or pass -PtokencoreCandidateZip to use a separately verified ZIP.')
+}
+def cache = new File(gradle.gradleUserHomeDir, "caches/java-wallet-candidate/${archiveHash}")
+def repository = new File(cache, 'maven')
+Files.createDirectories(cache.toPath())
+FileChannel.open(new File(cache, 'prepare.lock').toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+    .withCloseable { channel ->
+  channel.lock().withCloseable {
+    // Only materialize the complete allowlisted JAR/POM pairs; never extract arbitrary paths.
+    new ZipFile(pinnedArchive).withCloseable { zip ->
+      ['tokencore', 'tokencore-ton', 'tokencore-cardano'].each { module ->
+        ['jar', 'pom'].each { extension ->
+          def name = "${module}-${version}.${extension}"
+          def member = "io/github/runlaideng/${module}/${version}/${name}"
+          def target = new File(repository, member)
+          def expected = pins.getProperty("${module}.${extension}")
+          def entry = zip.getEntry(member)
+          if (entry == null || entry.directory || entry.size <= 0 || entry.size > 10_000_000) {
+            throw new GradleException("Missing or oversized Tokencore member: ${name}")
+          }
+          if (!target.isFile() || sha256(target) != expected) {
+            Files.createDirectories(target.parentFile.toPath())
+            def tmp = Files.createTempFile(target.parentFile.toPath(), 'pending-', '.tmp')
+            try {
+              zip.getInputStream(entry).withCloseable { input ->
+                tmp.toFile().withOutputStream { output ->
+                  byte[] buffer = new byte[16384]
+                  long size = 0
+                  int count
+                  while ((count = input.read(buffer)) != -1) {
+                    size += count
+                    if (size > entry.size) throw new GradleException("Oversized Tokencore member: ${name}")
+                    output.write(buffer, 0, count)
+                  }
+                  if (size != entry.size) throw new GradleException("Truncated Tokencore member: ${name}")
+                }
+              }
+              if (sha256(tmp.toFile()) != expected) {
+                throw new GradleException("SHA-256 mismatch for pinned Tokencore member: ${name}")
+              }
+              Files.move(tmp, target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+              Files.deleteIfExists(tmp)
+            }
+          }
+        }
+      }
+    }
+    if (sha256(pinnedArchive) != archiveHash) {
+      throw new GradleException('Pinned Tokencore candidate archive changed during extraction')
+    }
+  }
+}
+gradle.ext.tokencoreCandidateRepository = repository
+gradle.ext.tokencoreCandidateVersion = version

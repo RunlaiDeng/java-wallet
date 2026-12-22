@@ -46,6 +46,9 @@ management:
       application: ${spring.application.name}
 
 wallet:
+  deposit-delivery:
+    # Positive existing operator ID opts into explicit ACK instead of legacy push/poll.
+    consumer-id: ${WALLET_DEPOSIT_CONSUMER_ID:0}
   scheduler:
     enabled: ${WALLET_SCHEDULER_ENABLED:false}
   operations:

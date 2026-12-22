@@ -1,0 +1,38 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Temporary test password required}
+      MYSQL_DATABASE: wallet_db
+      MYSQL_USER: wallet
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Temporary test password required}
+    volumes:
+      - wallet_test:/var/lib/mysql
+      - ../../db/wallet_db.sql:/docker-entrypoint-initdb.d/001-wallet.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h 127.0.0.1 -u $$MYSQL_USER $$MYSQL_DATABASE -e 'SELECT count(*) FROM deposit' >/dev/null"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 10s
+  app:
+    build:
+      context: ../../.wallet-candidate/runtime
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:18080:8080"
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      DB_URL: jdbc:mysql://mysql:3306/wallet_db
+      DB_USERNAME: wallet
+      DB_PASSWORD: ${DB_PASSWORD:?Temporary test password required}
+      WALLET_DEPOSIT_CONSUMER_ID: "17"
+      WALLET_SCHEDULER_ENABLED: "false"
+      WALLET_KEYSTORE_ENABLED: "false"
+      WALLET_WITHDRAW_ENABLED: "false"
+      WALLET_KEY_EXPORT_ENABLED: "false"
+    depends_on:
+      mysql:
+        condition: service_healthy
+volumes:
+  wallet_test:

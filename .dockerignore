@@ -2,8 +2,6 @@
 .gradle
 build
 .env
-.env.*
 data
-logs
-**/*.jks
-**/*.p12
+.wallet-candidate/*
+!.wallet-candidate/tokencore-3.0.0-maven.zip

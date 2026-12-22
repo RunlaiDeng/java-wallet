@@ -1,6 +1,7 @@
 package com.wallet.biz.handler.service.impl
 
 
+import com.wallet.biz.config.WalletProperties
 import com.wallet.biz.dict.SysConfigKey
 import com.wallet.biz.domain.PageEntity
 import com.wallet.biz.domain.dict.ErrorCode
@@ -82,8 +83,7 @@ class SynServiceImpl : SynService {
                         if (addressInDb) {
 
                             walletAddressTransactionService.getByHash(tx.txid!!)?.let { existingDeposit ->
-                                existingDeposit.confirmations = tx.confirmations!!.toLong()
-                                walletAddressTransactionService.save(existingDeposit)
+                                walletAddressTransactionService.refreshConfirmations(existingDeposit.id, tx.confirmations!!.toLong())
                                 return@forEach
                             }
                             val transaction = Deposit()
@@ -95,7 +95,7 @@ class SynServiceImpl : SynService {
                             transaction.isUpload = 0
                             transaction.confirmTime = Date()
                             transaction.confirmations = tx.confirmations!!.toLong()
-                            walletAddressTransactionService.save(transaction)
+                            walletAddressTransactionService.insert(transaction)
 
                             map[tx.referenceaddress]?.let {
                                 if (it.autoCollect == 1) {
@@ -223,8 +223,7 @@ class SynServiceImpl : SynService {
 
                             walletAddressTransactionService.getByHash(it)?.let { tx ->
 
-                                tx.confirmations = block.confirmations().toLong()
-                                walletAddressTransactionService.save(tx)
+                                walletAddressTransactionService.refreshConfirmations(tx.id, block.confirmations().toLong())
                                 return@forEach
                             }
                             amountMap[addr] = (amountMap[addr] ?: BigDecimal.ZERO) + vout.value()
@@ -245,7 +244,7 @@ class SynServiceImpl : SynService {
                         transaction.chainType = chainType
                         transaction.confirmations = block.confirmations().toLong()
                         transaction.confirmTime = Date()
-                        walletAddressTransactionService.save(transaction)
+                        walletAddressTransactionService.insert(transaction)
 
                         map[addr]?.let {
                             if (it.autoCollect == 1) {
@@ -327,8 +326,7 @@ class SynServiceImpl : SynService {
 
                                         walletAddressTransactionService.getByHash(txid)?.let { tx ->
 
-                                            tx.confirmations = diffHeight
-                                            walletAddressTransactionService.save(tx)
+                                            walletAddressTransactionService.refreshConfirmations(tx.id, diffHeight)
                                             return@forContract
                                         }
                                         val transaction = Deposit()
@@ -340,7 +338,7 @@ class SynServiceImpl : SynService {
                                         transaction.chainType = ChainType.TRON
                                         transaction.confirmations = diffHeight
                                         transaction.confirmTime = Date()
-                                        walletAddressTransactionService.save(transaction)
+                                        walletAddressTransactionService.insert(transaction)
                                     }
                                     map[to]?.let {
                                         if (it.autoCollect == 1) {
@@ -372,8 +370,7 @@ class SynServiceImpl : SynService {
 
                                                 walletAddressTransactionService.getByHash(txid)?.let { tx ->
 
-                                                    tx.confirmations = diffHeight
-                                                    walletAddressTransactionService.save(tx)
+                                                    walletAddressTransactionService.refreshConfirmations(tx.id, diffHeight)
                                                     return@forContract
                                                 }
                                                 val decimals = api.contractDecimals(contractAddress)
@@ -388,7 +385,7 @@ class SynServiceImpl : SynService {
                                                 transaction.isUpload = 0
                                                 transaction.hash = txid
                                                 transaction.confirmations = diffHeight
-                                                walletAddressTransactionService.save(transaction)
+                                                walletAddressTransactionService.insert(transaction)
 
 
                                                 map[input.to!!]?.let {
@@ -448,6 +445,7 @@ class SynServiceImpl : SynService {
     }
 
     override fun synDeposit() {
+        if (walletProperties.depositDelivery.explicitAckEnabled) return
         val list = walletXService.getDepositTransaction()
         if(list.isNotEmpty()){
             val json = obj.writeValueAsString(list)
@@ -481,6 +479,9 @@ class SynServiceImpl : SynService {
 
     @Autowired
     lateinit var walletWaitCollectService: WaitCollectService
+
+    @Autowired
+    lateinit var walletProperties: WalletProperties
 
     @Autowired
     lateinit var walletXService: WalletXService

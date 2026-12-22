@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS `deposit` (
   `confirm_time` datetime DEFAULT NULL,
   `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`) USING BTREE
+  PRIMARY KEY (`id`) USING BTREE,
+  KEY `ix_deposit_pending` (`is_upload`, `id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=COMPACT;
 
 CREATE TABLE IF NOT EXISTS `token` (

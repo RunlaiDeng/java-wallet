@@ -1,5 +1,7 @@
 package com.wallet.api.config.interceptor
 
+import com.wallet.api.controller.DepositDeliveryController
+import com.wallet.biz.config.WalletProperties
 import com.wallet.biz.domain.PageEntity
 import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.exception.BizException
@@ -10,6 +12,7 @@ import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
+import org.springframework.web.method.HandlerMethod
 import org.springframework.web.servlet.HandlerInterceptor
 import org.springframework.web.servlet.resource.ResourceHttpRequestHandler
 
@@ -20,17 +23,34 @@ open class RequestInterceptor : HandlerInterceptor {
         val path = request.requestURI.removePrefix(request.contextPath)
         if (handler is ResourceHttpRequestHandler || isPublicRoute(request.method, path)) return true
 
+        val isDepositV2 = handler is HandlerMethod &&
+            DepositDeliveryController::class.java.isAssignableFrom(handler.beanType)
         // Trust the servlet container's remote address, not arbitrary forwarding headers.
         val ip = request.remoteAddr
         val find = PageEntity(White())
         find.entity.ip = ip
         val list = whiteService.findByEntity(find).toList()
+        if (isDepositV2 && list.isEmpty()) return refuseWithoutBody(response, HttpServletResponse.SC_FORBIDDEN)
         if (list.isEmpty()) throw BizException(ErrorCode.NOT_IN_WHITE_LIST)
-        val token = request.getHeader("access_token")?.takeIf(String::isNotBlank) ?: throw BizException(-100, "access_token为空 权限不足")
-        val u = userService.getByToken(token) ?: throw BizException(-100, "access_token无效 权限不足")
+        val token = request.getHeader("access_token")?.takeIf(String::isNotBlank)
+        val u = token?.let(userService::getByToken)
+        if (isDepositV2 && u == null) return refuseWithoutBody(response, HttpServletResponse.SC_UNAUTHORIZED)
+        if (u == null) throw BizException(-100, if (token == null) "access_token为空 权限不足" else "access_token无效 权限不足")
+        val reader = walletProperties.depositDelivery
+        // The dedicated reader cannot inherit legacy operator access to withdrawal,
+        // wallet management, admin writes, or signing routes when opted into v2.
+        if (reader.explicitAckEnabled && u.id == reader.consumerId && !isDepositV2) {
+            return refuseWithoutBody(response, HttpServletResponse.SC_FORBIDDEN)
+        }
         request.setAttribute("user", u)
 
         return true
+    }
+
+    private fun refuseWithoutBody(response: HttpServletResponse, status: Int): Boolean {
+        response.status = status
+        response.setHeader("Cache-Control", "no-store")
+        return false
     }
 
     private fun isPublicRoute(method: String, path: String): Boolean =
@@ -40,6 +60,9 @@ open class RequestInterceptor : HandlerInterceptor {
                     path == "/v3/api-docs" || path == "/v3/api-docs.yaml" ||
                     path.startsWith("/swagger-ui/") || path.startsWith("/v3/api-docs/")
             ))
+
+    @Autowired
+    lateinit var walletProperties: WalletProperties
 
     @Autowired
     lateinit var whiteService: WhiteService

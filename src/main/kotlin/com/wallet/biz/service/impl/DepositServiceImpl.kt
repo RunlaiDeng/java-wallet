@@ -7,6 +7,7 @@ import com.wallet.entity.domain.Deposit
 import com.wallet.entity.domain.QDeposit
 import com.wallet.repository.DepositRepository
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
@@ -16,10 +17,6 @@ class DepositServiceImpl: DepositService {
 
     override fun findAll(): List<Deposit> {
         return depositRepository.findAll()
-    }
-
-    override fun saveAll(list: List<Deposit>): List<Deposit> {
-        return depositRepository.saveAll(list)
     }
 
     override fun getByIsUpload(isUpload: Int): List<Deposit> {
@@ -60,8 +57,20 @@ class DepositServiceImpl: DepositService {
         return depositRepository.findById(id).orElse(null)
     }
 
-    override fun save(deposit:Deposit): Deposit {
+    override fun insert(deposit: Deposit): Deposit {
+        require(deposit.id == null) { "Use column-specific updates for existing deposit rows" }
         return depositRepository.saveAndFlush(deposit)
+    }
+
+    @Transactional
+    override fun refreshConfirmations(id: Long, confirmations: Long) {
+        // Do not merge a stale detached scanner entity over the delivery ACK bit.
+        depositRepository.refreshConfirmations(id, confirmations)
+    }
+
+    @Transactional
+    override fun markUploaded(ids: Collection<Long>) {
+        ids.toSortedSet().chunked(250).forEach { depositRepository.acknowledgePendingBatch(it) }
     }
 
     @Autowired lateinit var depositRepository: DepositRepository

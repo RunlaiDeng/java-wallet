@@ -1,5 +1,6 @@
 package com.wallet.hsm.xservice.impl
 
+import com.wallet.biz.config.WalletAddressPolicy
 import com.wallet.biz.config.WalletProperties
 import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.dict.KeyType
@@ -30,6 +31,9 @@ class HsmXServiceImpl : HsmXService {
 
 
     override fun deriveWallets(chainTypes: List<String>): List<AddressVo> {
+        requireEnabled()
+        WalletAddressPolicy.requireBatch(chainTypes.size)
+        chainTypes.forEach(WalletAddressPolicy::requireLegacyChain)
         return chainTypes.map {
             val addressVo = AddressVo()
             val wallet = deriveWallet(it)
@@ -146,7 +150,7 @@ class HsmXServiceImpl : HsmXService {
 
     override fun importWallet(importWalletPo: ImportWalletPo): AddressVo {
         requireEnabled()
-        ChainType.validate(importWalletPo.chain)
+        WalletAddressPolicy.requireLegacyChain(importWalletPo.chain)
         val name: String
         val path: String
         when (importWalletPo.chain) {

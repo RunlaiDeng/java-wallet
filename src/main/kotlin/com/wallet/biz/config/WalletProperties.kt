@@ -8,8 +8,13 @@ data class WalletProperties(
     var externalSigner: ExternalSignerProps = ExternalSignerProps(),
     var tokencore: TokencoreProps = TokencoreProps(),
     var cors: CorsProps = CorsProps(),
-    var operations: OperationsProps = OperationsProps()
+    var operations: OperationsProps = OperationsProps(),
+    var depositDelivery: DepositDeliveryProps = DepositDeliveryProps()
 ) {
+    data class DepositDeliveryProps(var consumerId: Long = 0) {
+        val explicitAckEnabled: Boolean get() = consumerId > 0
+    }
+
     data class CorsProps(var allowedOrigins: List<String> = emptyList())
     data class OperationsProps(
         var autoCreateHotAddresses: Boolean = false,

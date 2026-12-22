@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+compose=(docker compose -f .github/ci/deposit-ack.compose.yml)
+# Disposable CI only. The compose file has a unique volume and nothing is deployed.
+: "${GITHUB_ACTIONS:?This script is scoped to a dedicated GitHub test runner}"
+mkdir -p .wallet-candidate/runtime
+cp .github/ci/Dockerfile.verified-jar .wallet-candidate/runtime/Dockerfile
+cp build/libs/java-wallet-3.0.0-dev.jar .wallet-candidate/runtime/wallet.jar
+cmp build/libs/java-wallet-3.0.0-dev.jar .wallet-candidate/runtime/wallet.jar
+# The independent always() workflow cleanup also needs these temporary passwords.
+printf 'MYSQL_ROOT_PASSWORD=%s\nDB_PASSWORD=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env
+"${compose[@]}" config --quiet
+"${compose[@]}" up -d --build
+app_id=$("${compose[@]}" ps --quiet app)
+gateway="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$app_id")"
+[[ "$gateway" =~ ^[0-9.]+$ ]]
+
+"${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' <<SQL
+INSERT INTO white (ip) VALUES ('$gateway'), ('127.0.0.1');
+INSERT INTO user (id, name, access_token) VALUES (17, 'ci-reader', 'isolated-fixture-reader'), (18, 'ci-other', 'isolated-fixture-other');
+INSERT INTO deposit (id, hash, chain_type, address, amount, confirmations, is_upload) VALUES
+  (9007199254740993, 'fixture-hash', 'ETHEREUM', 'fixture-a', 42.250000000000000001, 10, 0),
+  (9007199254740994, 'fixture-hash', 'ETHEREUM', 'fixture-b', 1.25, 10, 0);
+SQL
+base=http://127.0.0.1:18080
+health() {
+  curl --noproxy '*' -fsS --retry 30 --retry-all-errors --retry-delay 2 "$base/actuator/health" | jq -e '.status == "UP"'
+}
+reader=(-H 'access_token: isolated-fixture-reader')
+pending="$base/wallet/v2/deposits"
+ack="$pending/9007199254740993/ack"
+health
+curl --noproxy '*' -fsS "$base/v3/api-docs" | jq -e '.paths | has("/wallet/v2/deposits")'
+first="$(curl --noproxy '*' -fsS "${reader[@]}" "$pending?limit=1")"
+[[ "$first" = "$(curl --noproxy '*' -fsS "${reader[@]}" "$pending?limit=1")" ]]
+jq -e 'length == 1 and .[0].id == "9007199254740993" and .[0].amount == "42.250000000000000001"' <<< "$first"
+[[ "$(curl --noproxy '*' -sS -X POST -o /dev/null -w '%{http_code}' -H 'access_token: isolated-fixture-other' "$ack")" = 403 ]]
+[[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$base/wallet/v1/get_hot_address?chain=ETHEREUM&type=100")" = 403 ]]
+curl --noproxy '*' -fsS -H 'access_token: isolated-fixture-other' "$base/wallet/v1/get_new_deposit" | jq -e '.code == 509'
+[[ "$(curl --noproxy '*' -sS -X POST -o /dev/null -w '%{http_code}' "${reader[@]}" "$pending/ack")" = 400 ]]
+[[ "$(curl --noproxy '*' -sS -X POST -o /dev/null -w '%{http_code}' "${reader[@]}" "$ack")" = 204 ]]
+"${compose[@]}" restart app
+health
+curl --noproxy '*' -fsS "${reader[@]}" "$pending" | jq -e 'length == 1 and .[0].id == "9007199254740994"'
+[[ "$(curl --noproxy '*' -sS -X POST -o /dev/null -w '%{http_code}' "${reader[@]}" "$ack")" = 204 ]]
+echo 'MySQL 8.4: exact amounts, non-destructive poll, role rejection, ACK idempotency and process restart passed.'

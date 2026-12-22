@@ -7,7 +7,7 @@ plugins {
 }
 
 group = 'com.wallet'
-version = '3.0.0'
+version = '3.0.0-dev'
 
 java {
   toolchain {
@@ -25,21 +25,30 @@ kotlin {
 repositories {
   mavenCentral()
   exclusiveContent {
-    forRepository { maven { url = uri('https://jitpack.io') } }
+    forRepository {
+      maven {
+        url = uri(gradle.ext.tokencoreCandidateRepository)
+        metadataSources {
+          mavenPom()
+          ignoreGradleMetadataRedirection()
+        }
+      }
+    }
     filter {
-      includeModule('com.github.galaxyscitech', 'tokencore')
-      includeModule('com.github.sealedtx', 'bitcoin-cash-converter')
-      includeModule('com.github.paipaipaipai', 'FilecoinJ')
-      includeModule('com.github.lailaibtc', 'trident')
-      includeModule('com.github.lailaibtc.trident', 'abi')
-      includeModule('com.github.lailaibtc.trident', 'core')
-      includeModule('com.github.lailaibtc.trident', 'utils')
-      includeModule('com.github.alphazero', 'Blake2b')
+      ['tokencore', 'tokencore-ton', 'tokencore-cardano'].each { includeModule('io.github.runlaideng', it) }
     }
   }
 }
 
+// BIP70 PaymentSession is not used by this wallet; drop its retired HTTP 2.x client.
+configurations.configureEach { exclude group: 'com.squareup.okhttp', module: 'okhttp' }
+
 dependencies {
+  implementation platform('com.squareup.okhttp3:okhttp-bom:4.12.1')
+  constraints {
+    implementation 'com.squareup.retrofit2:retrofit:3.0.0'
+    implementation 'com.squareup.retrofit2:converter-jackson:3.0.0'
+  }
   implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
   implementation 'org.jetbrains.kotlin:kotlin-reflect'
   implementation 'org.springframework.boot:spring-boot-starter-webmvc'
@@ -59,12 +68,11 @@ dependencies {
   // Wallet protocol compatibility: upgrade these only with per-chain vector coverage.
   implementation 'org.web3j:core:4.10.3'
   implementation 'wf.bitcoin:bitcoin-rpc-client:1.2.4'
-  implementation 'com.github.sealedtx:bitcoin-cash-converter:1.0'
-  implementation 'com.github.galaxyscitech:tokencore:2.0.1'
+  implementation "io.github.runlaideng:tokencore:${gradle.ext.tokencoreCandidateVersion}"
   implementation 'org.bitcoinj:bitcoinj-core:0.14.7'
   implementation 'io.github.qyvlik:io.eblock.eos-eos4j:1.0.1'
-  implementation 'com.querydsl:querydsl-sql:5.1.0'
-  implementation 'com.querydsl:querydsl-jpa:5.1.0:jakarta'
+  implementation 'io.github.openfeign.querydsl:querydsl-sql:7.8'
+  implementation 'io.github.openfeign.querydsl:querydsl-jpa:7.8'
 
   testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
   testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -77,6 +85,12 @@ tasks.named('test') {
 
 tasks.named('jar') {
   enabled = false
+}
+
+tasks.named('bootJar') {
+  preserveFileTimestamps = false
+  reproducibleFileOrder = true
+  from(['LICENSE', 'licenses']) { into 'META-INF/licenses/java-wallet' }
 }
 
 springBoot {

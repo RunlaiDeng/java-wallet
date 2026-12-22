@@ -4,11 +4,14 @@
 
 A single Spring Boot service for the existing wallet APIs, blockchain RPC adapters, deposit tracking, withdrawals, and scheduled sweeps. This repository is not a managed custody product and has not been certified for production or funded wallets. An adapter or token record does not establish that a chain is operational.
 
+This development snapshot uses a checksum-pinned Tokencore CI build, not a released version. See [explicit deposit ACK and candidate setup](docs/DEPOSIT_DELIVERY.md).
+
 ## Start locally
 
-Install Docker with Compose v2. In a **fresh local checkout**:
+Install JDK 21 and Docker with Compose v2. In a **fresh local checkout**:
 
 ```sh
+./scripts/prepare-tokencore-candidate.sh  # JDK 21; builds the pinned, SHA-verified core
 umask 077
 printf 'MYSQL_ROOT_PASSWORD=%s\nDB_PASSWORD=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env
 docker compose up -d --build
@@ -27,17 +30,18 @@ docker compose down  # preserves the MySQL volume
 Use a **full JDK 21**. The Gradle wrapper pins Gradle 8.14.9 with its published distribution SHA-256. Build and test before running the jar.
 
 ```sh
+./scripts/prepare-tokencore-candidate.sh
 ./gradlew --no-daemon clean check bootJar
 ```
 
-The HTTP smoke test uses a disposable SQL database, no keystore, and disabled background jobs. CI also defines a fresh MySQL/Compose smoke test. No test sends funds or opens a production RPC. Dependencies come from Maven Central and a module-scoped JitPack repository. The in-process signing artifact is unchanged at `com.github.galaxyscitech:tokencore:2.0.1`; a particular development checkout of tokencore is not implicitly substituted.
+The HTTP smoke test uses a disposable SQL database, no keystore, and disabled background jobs. CI also defines a fresh MySQL/Compose smoke test. No test sends funds or opens a production RPC. Dependencies come from Maven Central and the verified Tokencore Maven candidate. There is no JitPack or unverified development-checkout substitution.
 
 ## Configure an existing installation
 
 1. Back up the database and keystore **separately** and stage the upgrade on a copy. Use a non-root DB account and set `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD`. For an empty database, select it then import `db/wallet_db.sql`; the file creates tables without dropping or seeding existing ones.
 2. If the existing `wallet_chain_config` table has no `signing_backend` column, review and apply `db/002_wallet_chain_signing_backend.sql` once. Do not replay the old 2020 dump: it contained sample data that must not be reused. The service now checks schema at startup and does not migrate an existing database automatically.
 3. Existing login and `access_token` clients retain the JSON response envelope. Rotate any legacy demo tokens/passwords and RPC credentials. The server uses the container's remote address, not client-supplied forwarding headers; use a trusted ingress with an explicitly scoped allowlist. Cross-origin requests need exact origins in `wallet.cors.allowed-origins` (for example use `WALLET_CORS_ALLOWED_ORIGINS` with a comma-separated list). Keep management and API docs on a private interface; set `WALLET_API_DOCS_ENABLED=false` where unnecessary.
-4. For a fresh operator, generate a unique access token with a secret manager. Get a password hash interactively with `java -jar build/libs/java-wallet-3.0.0.jar --hash-operator-password`, then securely provision `user(name,password,access_token)` and `white(ip)` in your own database with bound parameters. A successful existing legacy login upgrades its password hash. Fresh schema contains **no default account or allowlist**.
+4. For a fresh operator, generate a unique access token with a secret manager. Get a password hash interactively with `java -jar build/libs/java-wallet-3.0.0-dev.jar --hash-operator-password`, then securely provision `user(name,password,access_token)` and `white(ip)` in your own database with bound parameters. A successful existing legacy login upgrades its password hash. Fresh schema contains **no default account or allowlist**.
 5. Only in an isolated, reviewed wallet setup, set `WALLET_KEYSTORE_ENABLED=true` with `KEYSTORE_DIR` and a non-empty `WALLET_KEYSTORE_PASSWORD`. Enable `WALLET_SCHEDULER_ENABLED`, `WALLET_WITHDRAW_ENABLED`, or `WALLET_AUTO_CREATE_HOT_ADDRESSES` only where required. Scheduler category settings still come from the DB; interval changes require a restart. Do not enable `WALLET_KEY_EXPORT_ENABLED` as a prerequisite for signing. It controls API key export, not internal key usage. In normal operation leave it off.
 6. For `EXTERNAL` signing use a trusted, isolated signer and configure its URL and timeouts. DB/config/read errors do not silently switch signers. Explicit signer fallback is disabled unless `EXTERNAL_SIGNER_ALLOW_LOCAL_FALLBACK=true`.
 

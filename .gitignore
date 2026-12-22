@@ -43,3 +43,6 @@ nginx/
 .kotlin/
 /data/
 .attach_pid*
+
+# Unpublished, verified Tokencore CI artifact staged by a local developer.
+.wallet-candidate/

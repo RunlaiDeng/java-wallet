@@ -11,7 +11,7 @@ Baseline: master `30f11be96dab6e61206c4072357ec13343433050`.
 
 The public fee recommendation routes no longer rely on the hard-coded legacy Earn/ETH Gas Station endpoints. BTC uses the configured node's `estimatesmartfee` with 6/3/2-block targets, converted to integer sat/vB, and the Ethereum API returns the same rounded-up node `eth_gasPrice` in all three legacy fields because that RPC supplies a single quote. Without a usable quote, give the existing explicit gas/fee input or configure the optional operator-controlled Ethereum fallback. BTC forks must have a node with the relevant RPC support or supply a reviewed fee explicitly.
 
-To verify a specific local tokencore candidate rather than its published jar, run `./gradlew -PtokencoreCheckout=/path/to/tokencore clean check bootJar` and inspect `dependencyInsight --dependency tokencore --configuration runtimeClasspath` with the same option. An ordinary build never substitutes the local checkout.
+Use the [candidate setup](DEPOSIT_DELIVERY.md) to build the checksum-pinned Tokencore Maven bundle. The build rejects an unverified checkout or artifact. Wallet 3.0.0-dev is not a release and does not enable the new SDK chain families by default.
 
 The legacy Java 8/CentOS docker installer and the old privileged GitLab runner config have been retired. Do not rerun them from old revisions. The GitLab and GitHub workflows verify builds; no workflow in this upgrade deploys a wallet.
 

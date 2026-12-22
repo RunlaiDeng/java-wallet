@@ -1,5 +1,6 @@
 package com.wallet.biz.xservice.impl
 
+import com.wallet.biz.config.WalletAddressPolicy
 import com.wallet.biz.config.WalletProperties
 import com.wallet.biz.dict.TxLogDict
 import com.wallet.biz.dict.AddressAdminKey
@@ -136,6 +137,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
     }
 
     override fun getDepositTransactionAndSave(): List<Deposit> {
+        requireLegacyDepositDelivery()
         val list = getDepositTransaction()
         saveUploadedDepositTransaction(list)
         return list
@@ -148,11 +150,16 @@ open class WalletXServiceImpl : WalletXService, LogService() {
     }
 
     override fun saveUploadedDepositTransaction(saveList: List<Deposit>) {
-        saveList.forEach {
-            it.isUpload = 1
-        }
-        depositService.saveAll(saveList)
+        requireLegacyDepositDelivery()
+        depositService.markUploaded(saveList.map { requireNotNull(it.id) })
+        saveList.forEach { it.isUpload = 1 }
         log("更改未上传交易的交易状态并且保存")
+    }
+
+    private fun requireLegacyDepositDelivery() {
+        if (walletProperties.depositDelivery.explicitAckEnabled) {
+            throw BizException(ErrorCode.NOT_SUPPORT.code, "Legacy deposit delivery is disabled in explicit ACK mode")
+        }
     }
 
     override fun checkAddress(checkAddressPo: CheckAddressPo): String {
@@ -274,6 +281,8 @@ open class WalletXServiceImpl : WalletXService, LogService() {
     }
 
     override fun getAddress(chainType: String, num: Int): List<String?> {
+        WalletAddressPolicy.requireBatch(num)
+        WalletAddressPolicy.requireLegacyChain(chainType)
         val list = ArrayList<String>()
         for (i in 1..num) {
             list.add(chainType)
@@ -532,7 +541,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
     }
 
     override fun importWallet(importWalletPo: ImportWalletPo): String {
-        log("导入钱包到hsm 类型:${importWalletPo.type} key:${importWalletPo.key} 链类型:${importWalletPo.chain}")
+        WalletAddressPolicy.requireLegacyChain(importWalletPo.chain)
         val addressVo = hsmRequest.importWallet(importWalletPo)
         if (importWalletPo.chain == ChainType.ETHEREUM) addressVo.address = "0x${addressVo.address}"
         val find = Address()
@@ -955,8 +964,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
             log(" ${ChainType.ETHEREUM} 接收地址${addr}是钱包数据库地址")
             depositService.getByHash(it.hash)?.let { tx ->
                 log("${ChainType.ETHEREUM} 交易hash${it.hash}已经入账数据库，只更新确认数，跳过入账操作")
-                tx.confirmations = diffHeight
-                depositService.save(tx)
+                depositService.refreshConfirmations(tx.id, diffHeight)
                 return
             }
             val transaction = Deposit()
@@ -967,7 +975,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
             transaction.chainType = ChainType.ETHEREUM
             transaction.confirmTime = Date()
             transaction.confirmations = diffHeight
-            depositService.save(transaction)
+            depositService.insert(transaction)
             log(
                 "${ChainType.ETHEREUM} 交易hash${it.hash}入账数据库， 地址${transaction.address} 收到数量${transaction.amount}"
             )
@@ -997,8 +1005,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                     log("${ChainType.ETHEREUM} 交易hash${it.hash}为合约交易，判断接收地址${input.to}为本数据库地址")
                     depositService.getByHash(it.hash)?.let { tx ->
                         log("${ChainType.ETHEREUM} 交易hash${it.hash}已经入账数据库，只更新确认数，跳过入账操作")
-                        tx.confirmations = diffHeight
-                        depositService.save(tx)
+                        depositService.refreshConfirmations(tx.id, diffHeight)
                         return
                     }
                     val decimals = ethUtils.getETHContractDecimals(contract.tokenAddress)
@@ -1013,7 +1020,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                     transaction.isUpload = 0
                     transaction.hash = it.hash
                     transaction.confirmations = diffHeight
-                    depositService.save(transaction)
+                    depositService.insert(transaction)
                     log(
                         "${ChainType.ETHEREUM} 交易hash${it.hash}入账数据库，代币${transaction.tokenSymbol} 地址${transaction.address} 收到数量${transaction.amount}"
                     )

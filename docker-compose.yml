@@ -26,6 +26,7 @@ services:
       DB_URL: jdbc:mysql://mysql:3306/wallet_db
       DB_USERNAME: wallet
       DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      WALLET_DEPOSIT_CONSUMER_ID: ${WALLET_DEPOSIT_CONSUMER_ID:-0}
       WALLET_SCHEDULER_ENABLED: "false"
       WALLET_KEYSTORE_ENABLED: "false"
       WALLET_WITHDRAW_ENABLED: "false"

@@ -1,3 +1,6 @@
 gradlew text eol=lf
 gradlew.bat text eol=crlf
 *.jar binary
+
+# Preserve vendored Apache sources byte-for-byte.
+src/main/java/com/github/kiulian/converter/** -text -whitespace
