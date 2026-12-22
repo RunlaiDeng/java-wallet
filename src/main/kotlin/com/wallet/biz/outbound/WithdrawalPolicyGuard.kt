@@ -14,7 +14,7 @@ class WithdrawalPolicyGuard(
     private val chains: WalletChainConfigRepository,
     private val policies: WalletWithdrawConfigRepository
 ) {
-    fun requireAllowed(chain: String?, symbol: String?, amount: BigDecimal) {
+    fun requireAllowed(chain: String?, symbol: String?, amount: BigDecimal, callData: String?) {
         val network = requireKnownChain(chain)
         chains.findByChain(network)?.let { chainPolicy ->
             if (chainPolicy.enabled != true || chainPolicy.withdrawEnabled != true) {
@@ -34,6 +34,9 @@ class WithdrawalPolicyGuard(
         val nativeMax = readCap(policy.maxAutoWithdrawAmount)
         if (nativeMax.signum() > 0) {
             if (symbol != null) throw blocked("A native-coin limit cannot authorize a token withdrawal")
+            if (callData != null && callData.isNotEmpty() && callData != "0x") {
+                throw blocked("A native-coin limit cannot authorize contract call data")
+            }
             if (amount > nativeMax) throw blocked("Withdrawal exceeds the configured native-coin amount limit")
         }
     }

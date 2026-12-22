@@ -342,7 +342,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         if (sendPo.amount == null || sendPo.amount!!.signum() <= 0) {
             throw BizException(ErrorCode.ERROR_PARAM.code, "Amount must be positive")
         }
-        withdrawalPolicyGuard.requireAllowed(sendPo.chain, sendPo.symbol, sendPo.amount!!)
+        withdrawalPolicyGuard.requireAllowed(sendPo.chain, sendPo.symbol, sendPo.amount!!, sendPo.data)
         if (sendPo.from == null) {
             log("from参数为空，自动设置from地址为热钱包地址")
             val sendAddressAdmin = when (sendPo.chain) {

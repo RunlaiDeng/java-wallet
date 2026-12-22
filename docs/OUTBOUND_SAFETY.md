@@ -65,7 +65,8 @@ nonce access, signing, or RPC.
   there is no automatic review queue or approval endpoint.
 - A positive maximum automatic amount is in the chain's **native major
   units**, checked exactly per request. It cannot authorize an ERC-20,
-  TRC-20, or Omni token withdrawal. Zero in an explicitly valid policy means
+  TRC-20, or Omni token withdrawal, nor raw contract call data on the native
+  route. Zero in an explicitly valid policy means
   that this particular cap is not configured; blank, malformed or missing
   amounts block requests rather than reinterpreting the cap as zero.
 - An explicitly configured positive daily cap blocks withdrawals until

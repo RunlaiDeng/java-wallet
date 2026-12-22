@@ -25,6 +25,7 @@ curl --noproxy '*' -fsS -X PUT "${admin[@]}" "$policy&dailyWithdrawLimit=0" | jq
 curl --noproxy '*' -fsS -X POST "${authenticated[@]}" "$send&amount=1.000000000000000002" | jq -e '.code == 521'
 curl --noproxy '*' -fsS -X POST "${authenticated[@]}" "$send&amount=1.000000000000000001" | jq -e '.code == 505'
 curl --noproxy '*' -fsS -X POST "${authenticated[@]}" "$send&amount=1&symbol=FIXTURE" | jq -e '.code == 521'
+curl --noproxy '*' -fsS -X POST "${authenticated[@]}" "$send&amount=1&data=0x12" | jq -e '.code == 521'
 "${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" --batch --skip-column-names' <<'SQL' | grep -Fx '19'
 SELECT operator FROM wallet_admin_audit_log WHERE action='UPDATE_WITHDRAW_CONFIG' ORDER BY id DESC LIMIT 1;
 SQL

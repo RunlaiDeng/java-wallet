@@ -73,6 +73,8 @@ class WithdrawalPolicyHttpTest {
         assertThat(send("ETHEREUM", "1.000000000000000001")).isEqualTo(ErrorCode.SEND_ADDRESS_NOT_FOUND.code)
         assertBlocked(send("ETHEREUM", "1.000000000000000002"))
         assertBlocked(send("ETHEREUM", "0.1", "FIXTURE"))
+        assertBlocked(send("ETHEREUM", "0.1", data = "0x12"))
+        assertThat(send("ETHEREUM", "0.1", data = "0x")).isEqualTo(ErrorCode.SEND_ADDRESS_NOT_FOUND.code)
     }
 
     @Test
@@ -117,10 +119,10 @@ class WithdrawalPolicyHttpTest {
         )
     }
 
-    private fun send(chain: String, amount: String = "1", token: String? = null): Int {
+    private fun send(chain: String, amount: String = "1", token: String? = null, data: String? = null): Int {
         // A nonexistent, synthetic from address cannot reach signing even if a policy permits it.
         val path = "/wallet/v1/send?chain=$chain&amount=$amount&from=fixture-missing&to=fixture-destination"
-        return call("POST", path + (token?.let { "&symbol=$it" } ?: ""))
+        return call("POST", path + (token?.let { "&symbol=$it" } ?: "") + (data?.let { "&data=$it" } ?: ""))
     }
 
     private fun assertBlocked(code: Int) {
