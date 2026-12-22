@@ -41,6 +41,18 @@ jobs:
           if-no-files-found: ignore
       - name: Exercise ACK on MySQL using the compiled JAR and a real app restart
         run: bash .github/ci/test-deposit-ack-compose.sh
+      - name: Show disposable service logs on failure
+        if: failure()
+        run: |
+          if test -f .wallet-candidate/smoke.env; then
+            docker compose --env-file .wallet-candidate/smoke.env --project-name "wallet-ack-$GITHUB_RUN_ID" \
+              -f .github/ci/deposit-ack.compose.yml logs --tail=120 --no-color
+          fi
       - name: Remove test containers and volume
         if: always()
-        run: docker compose -f .github/ci/deposit-ack.compose.yml down -v
+        run: |
+          if test -f .wallet-candidate/smoke.env; then
+            docker compose --env-file .wallet-candidate/smoke.env --project-name "wallet-ack-$GITHUB_RUN_ID" \
+              -f .github/ci/deposit-ack.compose.yml down -v
+            rm -f .wallet-candidate/smoke.env
+          fi

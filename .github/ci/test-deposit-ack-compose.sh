@@ -2,15 +2,17 @@
 set -euo pipefail
 umask 077
 
-compose=(docker compose -f .github/ci/deposit-ack.compose.yml)
 # Disposable CI only. The compose file has a unique volume and nothing is deployed.
 : "${GITHUB_ACTIONS:?This script is scoped to a dedicated GitHub test runner}"
+test_env=.wallet-candidate/smoke.env
+compose=(docker compose --env-file "$test_env" --project-name "wallet-ack-${GITHUB_RUN_ID:?}"
+         -f .github/ci/deposit-ack.compose.yml)
 mkdir -p .wallet-candidate/runtime
 cp .github/ci/Dockerfile.verified-jar .wallet-candidate/runtime/Dockerfile
 cp build/libs/java-wallet-3.0.0-dev.jar .wallet-candidate/runtime/wallet.jar
 cmp build/libs/java-wallet-3.0.0-dev.jar .wallet-candidate/runtime/wallet.jar
 # The independent always() workflow cleanup also needs these temporary passwords.
-printf 'MYSQL_ROOT_PASSWORD=%s\nDB_PASSWORD=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env
+printf 'MYSQL_ROOT_PASSWORD=%s\nDB_PASSWORD=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > "$test_env"
 "${compose[@]}" config --quiet
 "${compose[@]}" up -d --build
 app_id=$("${compose[@]}" ps --quiet app)
@@ -18,6 +20,7 @@ gateway="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gatewa
 [[ "$gateway" =~ ^[0-9.]+$ ]]
 
 "${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' <<SQL
+SELECT VERSION() AS verified_mysql_version;
 INSERT INTO white (ip) VALUES ('$gateway'), ('127.0.0.1');
 INSERT INTO user (id, name, access_token) VALUES (17, 'ci-reader', 'isolated-fixture-reader'), (18, 'ci-other', 'isolated-fixture-other');
 INSERT INTO deposit (id, hash, chain_type, address, amount, confirmations, is_upload) VALUES
