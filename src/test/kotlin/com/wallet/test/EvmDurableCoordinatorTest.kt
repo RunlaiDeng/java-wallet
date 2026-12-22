@@ -1,0 +1,272 @@
+package com.wallet.test
+
+import com.wallet.biz.config.WalletProperties
+import com.wallet.biz.domain.exception.BizException
+import com.wallet.biz.outbound.DailyOutboundBudget
+import com.wallet.biz.outbound.EvmDurableCoordinator
+import com.wallet.biz.outbound.EvmSignedEnvelope
+import com.wallet.biz.outbound.EvmSpendAuthority
+import com.wallet.biz.outbound.EvmSubmission
+import com.wallet.biz.outbound.OutboundLedger
+import java.io.IOException
+import java.math.BigInteger
+import java.net.URLClassLoader
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.parallel.Execution
+import org.junit.jupiter.api.parallel.ExecutionMode
+import org.springframework.core.io.FileSystemResource
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
+import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator
+
+private const val NETWORK = "eip155:11155111"
+private const val ACCOUNT = "0x0000000000000000000000000000000000000001"
+private val digest = "0x" + "31".repeat(32)
+private val block = "0x" + "42".repeat(32)
+
+/** No RPC or signer exists here; MySQL workers use only the CI-owned throwaway database. */
+@Execution(ExecutionMode.SAME_THREAD)
+class EvmDurableCoordinatorTest {
+    @TempDir
+    lateinit var temp: Path
+
+    @Test
+    fun `operator replay validates exact intent and native daily budget is atomic across actors`() {
+        DurableFixture(temp).use { db ->
+            val first = EvmSpendAuthority.withdrawal(1, "same")
+            val second = EvmSpendAuthority.withdrawal(2, "same")
+            val limit = DailyOutboundBudget.Limit("native", BigInteger.TWO, BigInteger.valueOf(3))
+            val engine = db.engine()
+            assertThat(execute(engine, first, "2", 7, limit)).isEqualTo(EvmSubmission(digest, false))
+            assertThat(execute(db.engine(), first, "2", 999, limit, noSigner = true)).isEqualTo(EvmSubmission(digest, true))
+            assertThat(assertThrows<BizException> { execute(db.engine(), first, "3", 8, limit, noSigner = true) }.message)
+                .contains("different intent")
+            assertThat(assertThrows<BizException> { execute(db.engine(), second, "2", 8, limit, noSigner = true) }.message)
+                .contains("Daily amount budget")
+            val used = db.jdbc.queryForObject("SELECT used_amount FROM wallet_outbound_day_budget", ByteArray::class.java)!!
+            assertThat(BigInteger(1, used)).isEqualTo(BigInteger.TWO)
+            assertThat(db.jdbc.queryForObject("SELECT active_intent_id FROM wallet_outbound_evm_lane", String::class.java)).isNull()
+        }
+    }
+
+    @Test
+    fun `unknown write blocks higher nonce and other purpose while signer crash also leaves no next claim`() {
+        DurableFixture(temp).use { db ->
+            val actor = EvmSpendAuthority.withdrawal(9, "unknown")
+            assertThat(assertThrows<BizException> { execute(db.engine(), actor, "2", 7, uncertain = true) }.message)
+                .contains("uncertain")
+            assertThat(db.jdbc.queryForObject("SELECT phase FROM wallet_outbound_intent", String::class.java)).isEqualTo("UNKNOWN")
+            val sweep = EvmSpendAuthority.queue(65, EvmSpendAuthority.QueueKind.SWEEP_TOKEN)
+            val fee = EvmSpendAuthority.queue(65, EvmSpendAuthority.QueueKind.FUND_FEES)
+            for (next in listOf(actor, sweep, fee)) {
+                assertThat(assertThrows<BizException> { execute(db.engine(), next, "2", 90, noSigner = true) }.message)
+                    .contains("unresolved")
+            }
+            // A different account can continue, but a signer crash leaves its lane SIGNING.
+            val other = "0x0000000000000000000000000000000000000002"
+            assertThrows<IOException> {
+                execute(db.engine(), EvmSpendAuthority.withdrawal(9, "fail-sign"), "2", 7, signingCrash = true, account = other)
+            }
+            assertThat(assertThrows<BizException> { execute(db.engine(), fee, "2", 91, noSigner = true, account = other) }.message)
+                .contains("different intent")
+            val otherFee = EvmSpendAuthority.queue(66, EvmSpendAuthority.QueueKind.FUND_FEES)
+            assertThat(assertThrows<BizException> { execute(db.engine(), otherFee, "2", 91, noSigner = true, account = other) }.message)
+                .contains("unresolved")
+        }
+    }
+
+    @Test
+    fun `acknowledgment persists nonce floor and only verified state transitions report confirmation`() {
+        DurableFixture(temp).use { db ->
+            val sender = EvmSpendAuthority.queue(1, EvmSpendAuthority.QueueKind.SWEEP_NATIVE)
+            execute(db.engine(), sender, "2", 7)
+            val prior = db.jdbc.queryForObject("SELECT intent_id FROM wallet_outbound_intent", String::class.java)!!
+            assertThat(db.engine().status(sender, NETWORK)?.phase).isEqualTo("SUBMITTED")
+            assertThat(db.engine().status(EvmSpendAuthority.queue(3, EvmSpendAuthority.QueueKind.SWEEP_NATIVE), NETWORK)).isNull()
+            val ledger = db.ledger()
+            assertThat(ledger.find(prior)?.phase).isEqualTo(OutboundLedger.Phase.SUBMITTED)
+            assertThrows<OutboundLedger.Conflict> { ledger.confirm(prior, block) }
+            ledger.observeInBlock(prior, digest, block)
+            assertThat(ledger.confirm(prior, block).phase).isEqualTo(OutboundLedger.Phase.CONFIRMED)
+            assertThat(execute(db.engine(), sender, "2", 7, noSigner = true).replay).isTrue()
+            ledger.markReorged(prior, block)
+            assertThrows<BizException> { execute(db.engine(), sender, "2", 7, noSigner = true) }
+            val fee = EvmSpendAuthority.queue(2, EvmSpendAuthority.QueueKind.FUND_FEES)
+            assertThat(assertThrows<BizException> { execute(db.engine(), fee, "2", 7, noSigner = true) }.message)
+                .contains("durable floor")
+            assertThat(execute(db.engine(), fee, "2", 8).replay).isFalse()
+        }
+    }
+
+    @Test
+    fun `default path stays closed on absent schema missing actor and ambiguous intent identifiers`() {
+        val missing = DriverManagerDataSource("jdbc:h2:mem:missing-wallet-fixture", "sa", "")
+        val disabled = WalletProperties()
+        val enabled = WalletProperties().apply { operations.durableEvm = true }
+        EvmDurableCoordinator(missing, disabled).verifyDurableSchema()
+        assertThrows<Exception> {
+            EvmDurableCoordinator(missing, enabled).verifyDurableSchema()
+        }
+        assertThrows<BizException> { EvmSpendAuthority.withdrawal(null, "present") }
+        assertThrows<BizException> { EvmSpendAuthority.withdrawal(17, "two,keys") }
+        assertThrows<BizException> { EvmSpendAuthority.queue(null, EvmSpendAuthority.QueueKind.FUND_FEES) }
+    }
+
+    @Test
+    fun `independent wallet processes do not duplicate signatures or spend through an unresolved lane`() {
+        DurableFixture(temp).use { db ->
+            if (!db.mysql) {
+                // H2 file mode is single process. Re-open the coordinator from
+                // scratch here; CI below also runs the real cross-process case.
+                execute(db.engine(), EvmSpendAuthority.withdrawal(19, "fork-key"), "2", 7)
+                assertThat(execute(db.engine(), EvmSpendAuthority.withdrawal(19, "fork-key"), "2", 7, noSigner = true).replay).isTrue()
+                return@use
+            }
+            val barrier = Files.createDirectory(temp.resolve("fork-race"))
+            val first = fork("same", "7", barrier, "first")
+            val second = fork("same", "7", barrier, "second")
+            val expiry = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+            try {
+                while (!Files.exists(barrier.resolve("first.ready")) || !Files.exists(barrier.resolve("second.ready"))) {
+                    check(first.isAlive && second.isAlive && System.nanoTime() < expiry) {
+                        "Both isolated JVMs must reach the concurrency barrier"
+                    }
+                    Thread.sleep(15)
+                }
+                Files.createFile(barrier.resolve("go"))
+            } catch (e: Exception) {
+                first.destroyForcibly()
+                second.destroyForcibly()
+                throw e
+            }
+            val identical = read(first) + read(second)
+            assertThat(identical.count { it == "SIGN" }).isEqualTo(1)
+            assertThat(identical.count { it == "WRITE" }).isEqualTo(1)
+            assertThat(identical.count { it == "NEW" }).isEqualTo(1)
+            assertThat(identical.any { it == "REPLAY" || it == "BLOCKED" }).isTrue()
+            assertThat(read(fork("unknown", "8"))).contains("SIGN", "WRITE", "BLOCKED")
+            assertThat(read(fork("after-restart", "100"))).contains("BLOCKED").doesNotContain("SIGN", "WRITE")
+            assertThat(db.jdbc.queryForObject("SELECT count(*) FROM wallet_outbound_evm_lane WHERE active_intent_id IS NOT NULL", Int::class.java)).isEqualTo(1)
+        }
+    }
+
+    private fun fork(action: String, nonce: String, barrier: Path? = null, slot: String? = null): Process {
+        val classpath = generateSequence(javaClass.classLoader) { it.parent }
+            .filterIsInstance<URLClassLoader>().flatMap { it.getURLs().asSequence() }
+            .filter { it.protocol == "file" }.map { Path.of(it.toURI()).toString() }.distinct()
+            .joinToString(java.io.File.pathSeparator)
+        check(classpath.contains("test")) { "Missing test-worker classpath" }
+        val command = mutableListOf(
+            Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-cp", classpath, EvmDurableFixtureWorker::class.java.name, action, nonce
+        )
+        if (barrier != null) command.addAll(listOf(barrier.toString(), requireNotNull(slot)))
+        return ProcessBuilder(command).redirectErrorStream(true).start()
+    }
+
+    private fun read(process: Process): List<String> {
+        if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            error("Durable fixture worker did not complete")
+        }
+        val output = process.inputStream.bufferedReader().readLines()
+        assertThat(process.exitValue()).withFailMessage(output.joinToString("\n")).isZero()
+        return output
+    }
+}
+
+internal class DurableFixture(dir: Path) : AutoCloseable {
+    val mysql = System.getenv("WALLET_LEDGER_FIXTURE_PASSWORD") != null
+    val source = if (mysql) mysqlFixtureSource() else
+        DriverManagerDataSource("jdbc:h2:file:${dir.resolve("durable").toAbsolutePath()};DB_CLOSE_DELAY=0;LOCK_TIMEOUT=10000", "sa", "")
+    private val anchor = if (mysql) null else source.connection.also { c ->
+        c.createStatement().use { it.execute("SET MODE MySQL") }
+    }
+    val jdbc = JdbcTemplate(source)
+
+    init {
+        ResourceDatabasePopulator(
+            FileSystemResource("db/migrations/2026-12-22-outbound-ledger.sql"),
+            FileSystemResource("db/migrations/2026-12-22-outbound-daily-budget.sql"),
+            FileSystemResource("db/migrations/2026-12-22-evm-outbound-lane.sql")
+        ).execute(source)
+        for (table in listOf("wallet_outbound_evm_lane", "wallet_outbound_day_hold", "wallet_outbound_day_budget",
+            "wallet_outbound_reservation", "wallet_outbound_intent")) jdbc.update("DELETE FROM $table")
+        if (mysql) engine().verifyDurableSchema()
+    }
+
+    fun engine() = coordinator(source)
+    fun ledger() = OutboundLedger(jdbc, DataSourceTransactionManager(source))
+    override fun close() { anchor?.close() }
+}
+
+private fun mysqlFixtureSource(): DriverManagerDataSource {
+    val runId = System.getenv("GITHUB_RUN_ID")
+    val password = System.getenv("WALLET_LEDGER_FIXTURE_PASSWORD")
+    check(System.getenv("GITHUB_ACTIONS") == "true" && runId != null && runId.matches(Regex("[0-9]+")))
+    check(password != null && password.matches(Regex("[a-f0-9]{48}")))
+    return DriverManagerDataSource(
+        "jdbc:mysql://127.0.0.1:13306/wallet_outbound_durable_$runId?sslMode=REQUIRED&connectTimeout=10000&socketTimeout=15000",
+        "wallet", password
+    )
+}
+
+private fun coordinator(source: DriverManagerDataSource) =
+    EvmDurableCoordinator(source, WalletProperties().apply { operations.durableEvm = true })
+
+private fun execute(
+    engine: EvmDurableCoordinator, actor: EvmSpendAuthority, terms: String, nonce: Long,
+    limit: DailyOutboundBudget.Limit? = null, uncertain: Boolean = false, noSigner: Boolean = false,
+    signingCrash: Boolean = false, account: String = ACCOUNT
+) = engine.execute(actor, NETWORK, account, listOf(terms), limit, { BigInteger.valueOf(nonce) }, {
+    check(!noSigner) { "Signer must not be called" }
+    if (signingCrash) throw IOException("fixture signer stopped")
+    EvmSignedEnvelope.Validated("fixture-no-signature", digest)
+}, {}, {
+    if (uncertain) throw IOException("fixture response is intentionally not known")
+})
+
+/** Forked by the CI integration test, with deliberately non-transactional placeholder actions. */
+object EvmDurableFixtureWorker {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val engine = coordinator(mysqlFixtureSource())
+        val action = args.first()
+        val scope = when (action) {
+            "same" -> EvmSpendAuthority.withdrawal(19, "fork-key")
+            "unknown" -> EvmSpendAuthority.withdrawal(19, "unknown-fork")
+            "after-restart" -> EvmSpendAuthority.queue(7, EvmSpendAuthority.QueueKind.FUND_FEES)
+            else -> error("unsupported fixture")
+        }
+        if (args.size == 4) {
+            val directory = Path.of(args[2])
+            check(args[3] in setOf("first", "second") && directory.fileName.toString() == "fork-race")
+            Files.createFile(directory.resolve("${args[3]}.ready"))
+            val expiry = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+            while (!Files.exists(directory.resolve("go"))) {
+                check(System.nanoTime() < expiry) { "Missing parent fixture barrier" }
+                Thread.sleep(15)
+            }
+        }
+        try {
+            val receipt = engine.execute(scope, NETWORK, ACCOUNT, listOf("2"), null, { args[1].toBigInteger() }, {
+                println("SIGN")
+                EvmSignedEnvelope.Validated("fixture-no-signature", digest)
+            }, {}, {
+                println("WRITE")
+                Thread.sleep(300)
+                if (action == "unknown") throw IOException("fixture response is intentionally not known")
+            })
+            println(if (receipt.replay) "REPLAY" else "NEW")
+        } catch (_: BizException) {
+            println("BLOCKED")
+        }
+    }
+}

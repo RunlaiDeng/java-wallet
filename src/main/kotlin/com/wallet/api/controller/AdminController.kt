@@ -257,7 +257,8 @@ class AdminController {
             "policyConfigured" to (cfg != null).toString(),
             "withdrawEnabled" to (cfg?.withdrawEnabled?.toString() ?: "false"),
             "manualReviewSupported" to "false",
-            "atomicDailyLimitSupported" to "false",
+            "atomicDailyLimitSupported" to (chain == "ETHEREUM" && walletProperties.operations.durableEvm).toString(),
+            "atomicDailyLimitScope" to "plain native EVM withdrawals in durable mode only",
             "maxAutoWithdrawUnit" to "native major units",
             "manualReviewEnabled" to (cfg?.manualReviewEnabled?.toString() ?: "true"),
             "maxAutoWithdrawAmount" to (cfg?.maxAutoWithdrawAmount ?: "0"),
@@ -267,7 +268,7 @@ class AdminController {
 
     @PutMapping("config/withdraw")
     @Operation(summary = "Update withdrawal policy (requires configured policy administrator)",
-        description = "A nonzero daily cap or manual review blocks withdrawals until supported. Native cap is in whole-coin units.")
+        description = "Manual review blocks withdrawals. A positive daily cap requires opt-in durable mode and a plain native EVM withdrawal.")
     fun putWithdrawConfig(@RequestParam chain: String, @RequestParam withdrawEnabled: Boolean, @RequestParam manualReviewEnabled: Boolean, @RequestParam maxAutoWithdrawAmount: String, @RequestParam dailyWithdrawLimit: String): TokenResponse<Any> {
         requireWithdrawalPolicyAdmin()
         WithdrawalPolicyGuard.requireKnownChain(chain)

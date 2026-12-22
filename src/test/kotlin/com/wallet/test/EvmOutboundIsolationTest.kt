@@ -153,7 +153,7 @@ class EvmOutboundIsolationTest {
         }
 
         fun trySend(): String = gateway.open().use {
-            gateway.submit(it, key.address, "synthetic-only", recipient, BigDecimal("0.01"), 1, 21000L, null)
+            gateway.submit(it, key.address, "synthetic-only", recipient, BigDecimal("0.01"), 1, 21000L, null).hash
         }
 
         override fun close() {

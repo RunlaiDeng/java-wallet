@@ -15,13 +15,14 @@ import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
 
 /**
- * Durable outbound primitives for offline testing. No HTTP endpoint, scheduler,
- * wallet RPC, signer, or broadcast client is connected to this class.
+ * Durable spend bookkeeping. External I/O never runs while one of these
+ * database transactions owns the intent, account lane, budget, or resource lock.
  */
 internal class OutboundLedger(
     private val jdbc: JdbcOperations,
     transactionManager: PlatformTransactionManager,
-    private val clock: Clock = Clock.systemUTC()
+    clock: Clock = Clock.systemUTC(),
+    private val utcDay: () -> LocalDate = { LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC) }
 ) {
     private val dailyBudget = DailyOutboundBudget(jdbc)
     // A caller must not carry these locks across sign/RPC or roll a reservation
@@ -80,8 +81,25 @@ internal class OutboundLedger(
     fun find(id: String): Intent? =
         jdbc.query("$SELECT WHERE intent_id=?", rowMapper, id).singleOrNull()?.intent
 
+    fun findScoped(actor: String, network: String, key: String): Intent? {
+        require(actor.matches(scopePattern) && network.matches(networkPattern) && key.matches(scopePattern))
+        return jdbc.query(
+            "$SELECT WHERE actor_scope=? AND network_ref=? AND idempotency_key=?",
+            rowMapper, actor.bytes(), network.bytes(), key.bytes()
+        ).singleOrNull()?.intent
+    }
+
     /** All resources are claimed as one transaction. Competing rows cannot each acquire a portion. */
-    fun reserve(id: String, resources: List<Resource>, daily: DailyOutboundBudget.Limit? = null): Intent {
+    fun reserve(id: String, resources: List<Resource>, daily: DailyOutboundBudget.Limit? = null): Intent =
+        reserve(id, resources, daily, evmLane = null)
+
+    /** Claim one account lane and one precise nonce, atomically with any day budget. */
+    fun reserveEvm(id: String, resource: Resource.EvmNonce, daily: DailyOutboundBudget.Limit?): Intent =
+        reserve(id, listOf(resource), daily, resource)
+
+    private fun reserve(
+        id: String, resources: List<Resource>, daily: DailyOutboundBudget.Limit?, evmLane: Resource.EvmNonce?
+    ): Intent {
         require(resources.isNotEmpty() && resources.size <= 250)
         val wanted = resources.map { it.key() }.sorted()
         require(wanted.distinct() == wanted && wanted.map { it.kind }.distinct().size == 1)
@@ -89,13 +107,25 @@ internal class OutboundLedger(
         return atomic {
             val row = lock(id)
             require(wanted.all { it.network == row.network })
+            val lane = evmLane?.let { lockEvmLane(it) }
             if (row.phase == Phase.RESERVED) {
+                if (lane != null && lane.active != id) throw Conflict("This intent does not own the EVM account lane")
                 if (held(id) != wanted) throw Conflict("This intent already holds different resources")
                 dailyBudget.requireReplay(row, daily)
                 return@atomic row
             }
             ensure(row, Phase.REQUESTED)
-            if (daily != null) dailyBudget.claim(row, LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC), daily)
+            if (evmLane != null && lane != null) {
+                if (lane.active != null) throw Conflict("EVM account has an unresolved outbound intent")
+                if (lane.floor != null && evmLane.nonce < lane.floor) {
+                    throw Conflict("Observed pending nonce has not caught up with the durable floor")
+                }
+                check(jdbc.update(
+                    "UPDATE wallet_outbound_evm_lane SET active_intent_id=? WHERE network_ref=? AND account_ref=?",
+                    id, evmLane.network.bytes(), evmLane.account.lowercase(Locale.ROOT).bytes()
+                ) == 1)
+            }
+            if (daily != null) dailyBudget.claim(row, utcDay(), daily)
             for (key in wanted) {
                 try {
                     jdbc.update(
@@ -138,6 +168,45 @@ internal class OutboundLedger(
         if (row.phase == Phase.SUBMITTED) return@atomic row
         ensure(row, Phase.SUBMITTING, Phase.UNKNOWN)
         change(row, Phase.SUBMITTED)
+    }
+
+    /** Only the gateway's matching node receipt may release a durable EVM lane. */
+    fun recordEvmAcceptance(id: String, resource: Resource.EvmNonce, transactionRef: String): Intent = atomic {
+        val row = lock(id)
+        matchesTransaction(row, transactionRef)
+        if (row.network != resource.network || held(id) != listOf(resource.key())) {
+            throw Conflict("Acceptance does not match the reserved EVM resource")
+        }
+        if (row.phase == Phase.SUBMITTED) return@atomic row
+        ensure(row, Phase.SUBMITTING, Phase.UNKNOWN)
+        val lane = lockEvmLane(resource)
+        if (lane.active != id) throw Conflict("EVM account lane has a different active intent")
+        val next = resource.nonce.add(BigInteger.ONE)
+        check(jdbc.update(
+            """UPDATE wallet_outbound_evm_lane SET active_intent_id=NULL, floor_nonce=?
+               WHERE network_ref=? AND account_ref=? AND active_intent_id=?""".trimIndent(),
+            next.toString().bytes(), resource.network.bytes(), resource.account.lowercase(Locale.ROOT).bytes(), id
+        ) == 1)
+        change(row, Phase.SUBMITTED)
+    }
+
+    private data class EvmLane(val active: String?, val floor: BigInteger?)
+
+    private fun lockEvmLane(evm: Resource.EvmNonce): EvmLane {
+        val network = evm.network.bytes()
+        val account = evm.account.lowercase(Locale.ROOT).bytes()
+        jdbc.update(
+            """INSERT INTO wallet_outbound_evm_lane (network_ref, account_ref) VALUES (?, ?)
+               ON DUPLICATE KEY UPDATE account_ref=account_ref""".trimIndent(), network, account
+        )
+        return jdbc.query(
+            """SELECT active_intent_id, floor_nonce FROM wallet_outbound_evm_lane
+               WHERE network_ref=? AND account_ref=? FOR UPDATE""".trimIndent(),
+            RowMapper { r, _ -> EvmLane(
+                r.getString("active_intent_id"), r.getBytes("floor_nonce")?.decodeToString()?.toBigInteger()
+            ) },
+            network, account
+        ).single()
     }
 
     /** A later observer may also resolve an unknown submission by locating the same transaction. */

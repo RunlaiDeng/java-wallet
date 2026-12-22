@@ -14,6 +14,7 @@ import com.wallet.biz.domain.vo.BTCScript
 import com.wallet.biz.domain.vo.TransactionLogVo
 import com.wallet.biz.domain.vo.TransactionVo
 import com.wallet.biz.outbound.EvmOutboundGateway
+import com.wallet.biz.outbound.EvmSpendAuthority
 import com.wallet.biz.outbound.WithdrawalPolicyGuard
 import com.wallet.biz.request.HsmRequest
 import com.wallet.biz.rpc.RpcClient
@@ -338,14 +339,29 @@ open class WalletXServiceImpl : WalletXService, LogService() {
     @Autowired
     lateinit var evmOutbound: EvmOutboundGateway
 
-    override fun send(sendPo: SendPo): String {
+    override fun send(sendPo: SendPo, authenticatedOperatorId: Long?, idempotencyKey: String?): String {
         if (!walletProperties.operations.withdrawEnabled) {
             throw BizException(ErrorCode.ERROR_PARAM.code, "Withdrawals are disabled")
         }
         if (sendPo.amount == null || sendPo.amount!!.signum() <= 0) {
             throw BizException(ErrorCode.ERROR_PARAM.code, "Amount must be positive")
         }
-        withdrawalPolicyGuard.requireAllowed(sendPo.chain, sendPo.symbol, sendPo.amount!!, sendPo.data)
+        val durable = sendPo.chain == ChainType.ETHEREUM && walletProperties.operations.durableEvm
+        val daily = withdrawalPolicyGuard.requireAllowed(sendPo.chain, sendPo.symbol, sendPo.amount!!, sendPo.data, durable)
+        val authority = if (durable) {
+            if (sendPo.from.isNullOrBlank() || sendPo.gas == null) {
+                throw BizException(ErrorCode.ERROR_PARAM.code, "Durable EVM withdrawal requires an explicit sender and gas price")
+            }
+            if (!sendPo.data.isNullOrEmpty() && sendPo.data != "0x") {
+                throw BizException(ErrorCode.WITHDRAW_POLICY_BLOCKED.code, "Durable EVM withdrawal does not accept arbitrary call data")
+            }
+            EvmSpendAuthority.withdrawal(authenticatedOperatorId, idempotencyKey)
+        } else {
+            if (idempotencyKey != null) {
+                throw BizException(ErrorCode.ERROR_PARAM.code, "Durable idempotency is not enabled for this withdrawal")
+            }
+            null
+        }
         if (sendPo.from == null) {
             log("from参数为空，自动设置from地址为热钱包地址")
             val sendAddressAdmin = when (sendPo.chain) {
@@ -399,8 +415,8 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         return when (sendPo.chain) {
             ChainType.ETHEREUM -> {
                 when (sendPo.symbol) {
-                    null -> sendETH(sendPo)
-                    else -> sendERC20(sendPo)
+                    null -> sendETH(sendPo, authority, daily)
+                    else -> sendERC20(sendPo, authority)
                 }
             }
             ChainType.TRON -> {
@@ -630,7 +646,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         rpcClient.dashRpc().importAddress(address, "wallet", false)
     }
 
-    private fun sendERC20(sendPo: SendPo): String = evmOutbound.open().use { network ->
+    private fun sendERC20(sendPo: SendPo, authority: EvmSpendAuthority?): String = evmOutbound.open().use { network ->
         val token = walletTokenService.getByBean(Token().apply {
             tokenSymbol = sendPo.symbol
             chainType = ChainType.ETHEREUM
@@ -646,26 +662,26 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         val tokenBalance = ethUtils.getWithdrawalTokenBalance(network.rpc, contract, from)
         val nativeBalance = ethUtils.getBalanceWei(network.rpc, from)
         val atomic = EvmWithdrawalBudget.requireToken(amount, decimals, tokenBalance, nativeBalance, gasPrice, gasLimit)
-        val hash = evmOutbound.submit(
+        val result = evmOutbound.submit(
             network, from, checkNotNull(sendPo.fromWalletCode), contract, BigDecimal.ZERO, gasPrice, gasLimit,
-            ethUtils.createContractTransferData(atomic, to)
+            ethUtils.createContractTransferData(atomic, to), authority
         )
-        saveWithReocord(amount, hash, to, from, WithType.SEND, ChainType.ETHEREUM, checkNotNull(sendPo.symbol))
-        hash
+        if (!result.replay) saveWithReocord(amount, result.hash, to, from, WithType.SEND, ChainType.ETHEREUM, checkNotNull(sendPo.symbol))
+        result.hash
     }
 
-    private fun sendETH(sendPo: SendPo): String = evmOutbound.open().use { network ->
+    private fun sendETH(sendPo: SendPo, authority: EvmSpendAuthority?, daily: BigDecimal?): String = evmOutbound.open().use { network ->
         val from = checkNotNull(sendPo.from)
         val to = checkNotNull(sendPo.to)
         val amount = checkNotNull(sendPo.amount)
         val gasPrice = sendPo.gas ?: rpcClient.getGasPrice(network.rpc)
         val gasLimit = sendPo.gasLimit ?: 21000L
         EvmWithdrawalBudget.requireNative(amount, ethUtils.getBalanceWei(network.rpc, from), gasPrice, gasLimit)
-        val hash = evmOutbound.submit(
-            network, from, checkNotNull(sendPo.fromWalletCode), to, amount, gasPrice, gasLimit, sendPo.data
+        val result = evmOutbound.submit(
+            network, from, checkNotNull(sendPo.fromWalletCode), to, amount, gasPrice, gasLimit, sendPo.data, authority, daily
         )
-        saveWithReocord(amount, hash, to, from, WithType.SEND, ChainType.ETHEREUM, "")
-        hash
+        if (!result.replay) saveWithReocord(amount, result.hash, to, from, WithType.SEND, ChainType.ETHEREUM, "")
+        result.hash
     }
 
     private fun sendBTCOrFork(

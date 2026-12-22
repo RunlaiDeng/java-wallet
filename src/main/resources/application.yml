@@ -54,6 +54,7 @@ wallet:
   operations:
     auto-create-hot-addresses: ${WALLET_AUTO_CREATE_HOT_ADDRESSES:false}
     withdraw-enabled: ${WALLET_WITHDRAW_ENABLED:false}
+    durable-evm: ${WALLET_DURABLE_EVM_ENABLED:false}
     withdraw-policy-admin-user-ids: ${WALLET_WITHDRAW_POLICY_ADMIN_USER_IDS:}
     key-export-enabled: ${WALLET_KEY_EXPORT_ENABLED:false}
   signing:

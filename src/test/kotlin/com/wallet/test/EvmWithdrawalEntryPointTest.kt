@@ -24,24 +24,30 @@ import com.wallet.entity.domain.Address
 import com.wallet.entity.domain.AddressAdmin
 import com.wallet.entity.domain.Token
 import com.wallet.entity.domain.WaitCollect
+import com.wallet.entity.domain.WalletWithdrawConfig
 import com.wallet.hsm.xservice.HsmXService
 import com.wallet.repository.WalletChainConfigRepository
 import com.wallet.repository.WalletWithdrawConfigRepository
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
 import org.assertj.core.api.Assertions.assertThat
 import org.consenlabs.tokencore.wallet.model.ChainType
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import org.mockito.Mockito.mock
 import org.springframework.web.client.RestClient
 import tools.jackson.databind.json.JsonMapper
 
 /** Actual wallet/scheduler entry points, read-only local RPC fixture, a substitute that never signs. */
 class EvmWithdrawalEntryPointTest {
+    @TempDir
+    lateinit var durableTemp: Path
     private val from = "0x0000000000000000000000000000000000000001"
     private val recipient = "0x0000000000000000000000000000000000000002"
     private val contract = "0x0000000000000000000000000000000000000003"
@@ -99,6 +105,41 @@ class EvmWithdrawalEntryPointTest {
     }
 
     @Test
+    fun `all five live service functions enter the opt-in durable lane before any substituted signer`() {
+        for (route in 0..4) {
+            DurableFixture(Files.createDirectory(durableTemp.resolve("route-$route"))).use { db ->
+                Bench(durableDb = db, nativeLimit = route == 0).use { bench ->
+                    assertThat(assertThrows<IllegalStateException> { bench.spend(route) }).isSameAs(bench.stop)
+                    assertThat(db.jdbc.queryForObject("SELECT phase FROM wallet_outbound_intent", String::class.java)).isEqualTo("SIGNING")
+                    assertThat(db.jdbc.queryForObject("SELECT account_ref FROM wallet_outbound_evm_lane", ByteArray::class.java)!!.decodeToString()).isEqualTo(from)
+                    assertThat(db.jdbc.queryForObject("SELECT actor_scope FROM wallet_outbound_intent", ByteArray::class.java)!!.decodeToString())
+                        .isEqualTo(if (route <= 1) "operator:19" else "wallet-scheduler")
+                    val purpose = listOf("WITHDRAW", "WITHDRAW", "SWEEP", "SWEEP", "FUND_FEES")[route]
+                    assertThat(db.jdbc.queryForObject("SELECT purpose FROM wallet_outbound_intent", String::class.java)).isEqualTo(purpose)
+                    if (route == 0) {
+                        assertThat(BigInteger(1, db.jdbc.queryForObject("SELECT amount FROM wallet_outbound_day_hold", ByteArray::class.java)!!))
+                            .isEqualTo(BigInteger.TEN.pow(18))
+                    } else {
+                        assertThat(db.jdbc.queryForObject("SELECT count(*) FROM wallet_outbound_day_hold", Int::class.java)).isZero()
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `opted-in withdrawal without an operator key and token with a native budget stop before any node activity`() {
+        DurableFixture(durableTemp).use { db ->
+            Bench(durableDb = db, nativeLimit = true).use { bench ->
+                reject(bench, ErrorCode.ERROR_PARAM) { bench.withdraw(false, key = null) }
+                reject(bench, ErrorCode.WITHDRAW_POLICY_BLOCKED) { bench.withdraw(true) }
+                assertThat(bench.calls).isEmpty()
+                assertThat(db.jdbc.queryForObject("SELECT count(*) FROM wallet_outbound_intent", Int::class.java)).isZero()
+            }
+        }
+    }
+
+    @Test
     fun `nonce at EIP terminal boundary or invalid node quantity stops before signing`() {
         for (response in listOf("0xffffffffffffffff", "0x00", "not-a-quantity")) Bench(nonceResponse = response).use { b ->
             assertThrows<BizException> { b.spend(0) }
@@ -130,7 +171,9 @@ class EvmWithdrawalEntryPointTest {
         private val tokenUnits: BigInteger = BigInteger("2000000"),
         private val nonceResponse: String = "0x" + bigNonce.toString(16),
         private val configured: String = "11155111",
-        private val chainResponse: (Int) -> String = { "0xaa36a7" }
+        private val chainResponse: (Int) -> String = { "0xaa36a7" },
+        private val durableDb: DurableFixture? = null,
+        private val nativeLimit: Boolean = false
     ) : AutoCloseable {
         val captured = AtomicReference<SignEthereumPo>()
         val calls = CopyOnWriteArrayList<String>()
@@ -139,6 +182,7 @@ class EvmWithdrawalEntryPointTest {
         private val fixture = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         private val props = WalletProperties().apply {
             operations.withdrawEnabled = true
+            operations.durableEvm = durableDb != null
             tokencore.ethereumChainId = configured
         }
         private val token = Token().apply {
@@ -174,7 +218,7 @@ class EvmWithdrawalEntryPointTest {
         }
         private val gateway = EvmOutboundGateway(rpc, props, HsmRequest().apply {
             chainSigningService = ChainSigningService(hsm, chains, props, mapper, RestClient.create())
-        })
+        }, durableDb?.engine())
 
         init {
             fixture.createContext("/") { exchange ->
@@ -215,13 +259,22 @@ class EvmWithdrawalEntryPointTest {
             fixture.start()
         }
 
-        fun withdraw(asset: Boolean, amount: String = "1"): String {
+        fun withdraw(asset: Boolean, amount: String = "1", key: String? = if (durableDb != null) "fixture-key" else null): String {
             val wallet = WalletXServiceImpl().apply {
                 walletProperties = props
                 evmOutbound = gateway
                 rpcClient = rpc
                 ethUtils = ethereum
-                withdrawalPolicyGuard = WithdrawalPolicyGuard(chains, mock(WalletWithdrawConfigRepository::class.java))
+                val policy = if (nativeLimit) mock(WalletWithdrawConfigRepository::class.java) {
+                    WalletWithdrawConfig().apply {
+                        chain = "ETHEREUM"
+                        withdrawEnabled = true
+                        manualReviewEnabled = false
+                        dailyWithdrawLimit = "10"
+                        maxAutoWithdrawAmount = "0"
+                    }
+                } else mock(WalletWithdrawConfigRepository::class.java)
+                withdrawalPolicyGuard = WithdrawalPolicyGuard(chains, policy)
                 addressService = address
                 walletTokenService = tokens
             }
@@ -232,7 +285,7 @@ class EvmWithdrawalEntryPointTest {
                 this.amount = amount.toBigDecimal()
                 gas = 1
                 if (asset) symbol = "FIXTURE"
-            })
+            }, if (durableDb != null) 19L else null, key)
         }
 
         fun spend(route: Int) {
@@ -262,7 +315,7 @@ class EvmWithdrawalEntryPointTest {
 
         private fun pending(owner: String, fee: Int) = mock(WaitCollectService::class.java) { call ->
             check(call.method.name == "getByBean")
-            listOf(WaitCollect().apply { address = owner; sendFee = fee; chainType = ChainType.ETHEREUM })
+            listOf(WaitCollect().apply { id = 82; address = owner; sendFee = fee; chainType = ChainType.ETHEREUM })
         }
 
         override fun close() {

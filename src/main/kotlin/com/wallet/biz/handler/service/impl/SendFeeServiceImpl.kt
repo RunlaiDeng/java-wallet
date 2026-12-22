@@ -7,6 +7,7 @@ import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.dict.KeyType
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.outbound.EvmOutboundGateway
+import com.wallet.biz.outbound.EvmSpendAuthority
 import com.wallet.biz.request.HsmRequest
 import com.wallet.biz.rpc.RpcClient
 import com.wallet.biz.service.TokenService
@@ -44,6 +45,9 @@ class SendFeeServiceImpl : SendFeeService{
                     chainType = row.chainType
                 }).size
                 if (count <= 0) return@fund
+                if (evmOutbound.durableEnabled && count != 1) {
+                    throw BizException(ErrorCode.WITHDRAW_POLICY_BLOCKED.code, "Durable EVM fee funding requires an unambiguous queue row")
+                }
                 val required = EvmWithdrawalBudget.maximumFeeWei(gasPrice, gasLimit).multiply(count.toBigInteger())
                 val recipientBalance = ethUtils.getBalanceWei(network.rpc, row.address)
                 if (recipientBalance < required) {
@@ -51,10 +55,11 @@ class SendFeeServiceImpl : SendFeeService{
                     val source = cacheService.getAdminAddress(AddressAdminKey.ETH_GAS).firstOrNull()
                         ?: throw BizException(ErrorCode.ADDRESS_NOT_FOUND)
                     EvmWithdrawalBudget.requireNative(amount, ethUtils.getBalanceWei(network.rpc, source.address), gasPrice, 21000L)
-                    val hash = evmOutbound.submit(
-                        network, source.address, source.walletCode, row.address, amount, gasPrice, 21000L, null
+                    val result = evmOutbound.submit(
+                        network, source.address, source.walletCode, row.address, amount, gasPrice, 21000L, null,
+                        evmOutbound.queueAuthority(row.id, EvmSpendAuthority.QueueKind.FUND_FEES)
                     )
-                    walletXService.saveWithReocord(amount, hash, row.address, source.address, WithType.SEND_FEE, ChainType.ETHEREUM, "")
+                    if (!result.replay) walletXService.saveWithReocord(amount, result.hash, row.address, source.address, WithType.SEND_FEE, ChainType.ETHEREUM, "")
                 }
                 row.sendFee = 1
                 row.sendFeeGasPrice = gasPrice

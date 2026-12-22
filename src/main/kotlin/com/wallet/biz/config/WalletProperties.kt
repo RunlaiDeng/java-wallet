@@ -20,7 +20,8 @@ data class WalletProperties(
         var autoCreateHotAddresses: Boolean = false,
         var withdrawEnabled: Boolean = false,
         var keyExportEnabled: Boolean = false,
-        var withdrawPolicyAdminUserIds: Set<Long> = emptySet()
+        var withdrawPolicyAdminUserIds: Set<Long> = emptySet(),
+        var durableEvm: Boolean = false
     )
     data class SigningProps(
         /** Default when wallet_chain_config.signing_backend is null */

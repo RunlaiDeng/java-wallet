@@ -44,14 +44,16 @@ jobs:
           if-no-files-found: ignore
       - name: Exercise ACK on MySQL using the compiled JAR and a real app restart
         run: bash .github/ci/test-deposit-ack-compose.sh
-      - name: Exercise the disconnected outbound ledger on disposable MySQL
+      - name: Exercise durable outbound bookkeeping with separate processes on disposable MySQL
         id: mysql_outbound
         run: bash .github/ci/test-outbound-ledger-mysql.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.mysql_outbound.conclusion == 'success'
         with:
           name: outbound-mysql-report
-          path: build/test-results/test/TEST-com.wallet.test.OutboundLedgerTest.xml
+          path: |
+            build/test-results/test/TEST-com.wallet.test.OutboundLedgerTest.xml
+            build/test-results/test/TEST-com.wallet.test.EvmDurableCoordinatorTest.xml
           if-no-files-found: ignore
       - name: Exercise withdrawal policy through the compiled wallet and disposable MySQL
         run: bash .github/ci/test-withdrawal-policy-compose.sh

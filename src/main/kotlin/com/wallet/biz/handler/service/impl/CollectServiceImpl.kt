@@ -9,6 +9,7 @@ import com.wallet.biz.domain.dict.KeyType
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.handler.service.CollectService
 import com.wallet.biz.outbound.EvmOutboundGateway
+import com.wallet.biz.outbound.EvmSpendAuthority
 import com.wallet.biz.request.HsmRequest
 import com.wallet.biz.rpc.RpcClient
 import com.wallet.biz.service.AddressAdminService
@@ -228,11 +229,14 @@ class CollectServiceImpl : CollectService{
             if (transfer.signum() <= 0) return@forEach
             val amount = transfer.toBigDecimal().movePointLeft(18)
             val source = addressService.findByBean(Address().apply { chainType = ChainType.ETHEREUM; address = row.address }).first()
-            val destination = cacheService.getAdminAddress(AddressAdminKey.ETH_COLLECT).random().address
+            val destination = evmCollectionDestination()
             EvmWithdrawalBudget.requireNative(amount, balance, gasPrice, gasLimit)
-            val hash = evmOutbound.submit(network, row.address, source.walletCode, destination, amount, gasPrice, gasLimit, null)
+            val result = evmOutbound.submit(
+                network, row.address, source.walletCode, destination, amount, gasPrice, gasLimit, null,
+                evmOutbound.queueAuthority(row.id, EvmSpendAuthority.QueueKind.SWEEP_NATIVE)
+            )
             waitCollectService.clearByBean(row)
-            walletXservice.saveWithReocord(amount, hash, destination, row.address, WithType.COLLECT, ChainType.ETHEREUM, "")
+            if (!result.replay) walletXservice.saveWithReocord(amount, result.hash, destination, row.address, WithType.COLLECT, ChainType.ETHEREUM, "")
         }
     }
 
@@ -257,15 +261,22 @@ class CollectServiceImpl : CollectService{
                 val funds = ethUtils.getBalanceWei(network.rpc, row.address)
                 EvmWithdrawalBudget.requireToken(amount, decimals, units, funds, gasPrice, gasLimit)
                 val source = addressService.findByBean(Address().apply { chainType = ChainType.ETHEREUM; address = row.address }).first()
-                val destination = cacheService.getAdminAddress(AddressAdminKey.ETH_COLLECT).random().address
-                val hash = evmOutbound.submit(
+                val destination = evmCollectionDestination()
+                val result = evmOutbound.submit(
                     network, row.address, source.walletCode, contract, BigDecimal.ZERO, gasPrice, gasLimit,
-                    ethUtils.createContractTransferData(units, destination)
+                    ethUtils.createContractTransferData(units, destination),
+                    evmOutbound.queueAuthority(row.id, EvmSpendAuthority.QueueKind.SWEEP_TOKEN)
                 )
                 waitCollectService.clearByBean(row)
-                walletXservice.saveWithReocord(amount, hash, destination, row.address, WithType.COLLECT, ChainType.ETHEREUM, token.tokenSymbol)
+                if (!result.replay) walletXservice.saveWithReocord(amount, result.hash, destination, row.address, WithType.COLLECT, ChainType.ETHEREUM, token.tokenSymbol)
             }
         }
+    }
+
+    private fun evmCollectionDestination(): String {
+        val addresses = cacheService.getAdminAddress(AddressAdminKey.ETH_COLLECT)
+        return (if (evmOutbound.durableEnabled) addresses.minByOrNull { it.address.lowercase() } else addresses.randomOrNull())
+            ?.address ?: throw BizException(ErrorCode.COLLECT_ADDRESS_NOT_FOUND)
     }
 
     override fun collectTRX() {

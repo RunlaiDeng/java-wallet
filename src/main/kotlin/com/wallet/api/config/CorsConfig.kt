@@ -24,7 +24,8 @@ class CorsConfig {
             }
             source.registerCorsConfiguration("/**", CorsConfiguration().apply {
                 allowedOrigins = origins
-                allowedHeaders = listOf("Access_Token", "Content-Type", "Accept")
+                allowedHeaders = listOf("Access_Token", "Content-Type", "Accept") +
+                    if (properties.operations.durableEvm) listOf("Idempotency-Key") else emptyList()
                 allowedMethods = listOf("GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS")
                 allowCredentials = false
                 maxAge = 3600L

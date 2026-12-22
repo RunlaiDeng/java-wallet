@@ -1,11 +1,16 @@
 package com.wallet.api.controller
 
 import com.wallet.biz.domain.dict.TokenResponse
+import com.wallet.biz.domain.dict.ErrorCode
+import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.domain.dict.KeyType
 import com.wallet.biz.domain.po.*
 import com.wallet.biz.domain.vo.TransactionLogVo
 import com.wallet.biz.xservice.WalletXService
+import com.wallet.biz.outbound.EvmIntentStatus
+import com.wallet.biz.outbound.EvmOutboundGateway
 import com.wallet.entity.domain.Deposit
+import com.wallet.entity.domain.User
 import jakarta.servlet.http.HttpServletResponse
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -40,7 +45,9 @@ class WalletController {
         @RequestParam to: String,
         @RequestParam(required = false) gas: Int?,
         @RequestParam(required = false) gasLimit: Long?,
-        @RequestParam(required = false) data: String?
+        @RequestParam(required = false) data: String?,
+        @RequestAttribute(name = "user", required = false) caller: User?,
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: List<String>?
     ): TokenResponse<Any> {
         val sendPo = SendPo()
         sendPo.amount = amount
@@ -51,8 +58,31 @@ class WalletController {
         sendPo.gas = gas
         sendPo.gasLimit = gasLimit
         sendPo.data = data
-        val hash = walletXService.send(sendPo)
+        val hash = walletXService.send(sendPo, caller?.id, singleKey(idempotencyKey))
         return TokenResponse(hash)
+    }
+
+    @Autowired
+    lateinit var evmOutbound: EvmOutboundGateway
+
+    @GetMapping("send_status")
+    @Operation(summary = "Read the authenticated operator's durable EVM withdrawal state; does not contact a node")
+    fun sendStatus(
+        @RequestAttribute(name = "user", required = false) caller: User?,
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: List<String>?,
+        response: HttpServletResponse
+    ): TokenResponse<EvmIntentStatus> {
+        response.setHeader("Cache-Control", "no-store")
+        val state = evmOutbound.withdrawalStatus(caller?.id, singleKey(idempotencyKey))
+            ?: throw BizException(ErrorCode.ERROR_PARAM.code, "No durable EVM intent found")
+        return TokenResponse(state)
+    }
+
+    private fun singleKey(keys: List<String>?): String? {
+        if (keys != null && keys.size != 1) {
+            throw BizException(ErrorCode.ERROR_PARAM.code, "Exactly one Idempotency-Key is required")
+        }
+        return keys?.single()
     }
 
     @GetMapping("get_hot_address")

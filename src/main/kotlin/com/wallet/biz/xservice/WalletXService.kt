@@ -54,7 +54,7 @@ interface WalletXService {
 
     fun rescanBlock(rescanBlockPo: RescanBlockPo)
 
-    fun send(sendPo: SendPo): String
+    fun send(sendPo: SendPo, authenticatedOperatorId: Long? = null, idempotencyKey: String? = null): String
 
     fun exportWallet(exportWalletPo: ExportWalletPo): String
 
