@@ -1,15 +1,20 @@
 package com.wallet.test
 
+import com.wallet.biz.outbound.DailyOutboundBudget
 import com.wallet.biz.outbound.OutboundLedger
 import com.wallet.biz.outbound.OutboundLedger.Phase
 import com.wallet.biz.outbound.OutboundLedger.Purpose
 import com.wallet.biz.outbound.OutboundLedger.Resource
 import java.math.BigInteger
 import java.nio.file.Path
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -40,9 +45,14 @@ class OutboundLedgerTest {
     @BeforeEach
     fun schema() {
         val db = source()
-        ResourceDatabasePopulator(FileSystemResource("db/migrations/2026-12-22-outbound-ledger.sql")).execute(db)
+        ResourceDatabasePopulator(
+            FileSystemResource("db/migrations/2026-12-22-outbound-ledger.sql"),
+            FileSystemResource("db/migrations/2026-12-22-outbound-daily-budget.sql")
+        ).execute(db)
         // This always points to a per-test H2 file, or the dedicated disposable CI schema.
         JdbcTemplate(db).apply {
+            update("DELETE FROM wallet_outbound_day_hold")
+            update("DELETE FROM wallet_outbound_day_budget")
             update("DELETE FROM wallet_outbound_reservation")
             update("DELETE FROM wallet_outbound_intent")
         }
@@ -185,6 +195,97 @@ class OutboundLedgerTest {
         assertThat(ledger().reserve(next.id, listOf(nonce)).phase).isEqualTo(Phase.RESERVED)
     }
 
+    @Test
+    fun `six independent workers cannot cumulatively reserve more than three daily units`() {
+        val idx = AtomicLong()
+        val results = concurrently(6) {
+            val n = idx.incrementAndGet()
+            val engine = ledger(startDay)
+            val intent = engine.open("actor-$n", evm, "request-$n", Purpose.WITHDRAW, firstHash)
+            try {
+                engine.reserve(intent.id, nonce(n), cap(1, 3))
+                true
+            } catch (_: OutboundLedger.Conflict) {
+                false
+            }
+        }
+        assertThat(results.count { it }).isEqualTo(3)
+        val engine = ledger(startDay)
+        val next = engine.open("actor", evm, "after-limit", Purpose.WITHDRAW, firstHash)
+        assertThrows<OutboundLedger.Conflict> { engine.reserve(next.id, nonce(7), cap(1, 3)) }
+    }
+
+    @Test
+    fun `full uint256 amount limits are exact at the last atomic unit`() {
+        val engine = ledger(startDay)
+        val maximum = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
+        val first = engine.open("actor", evm, "huge", Purpose.WITHDRAW, firstHash)
+        engine.reserve(first.id, nonce(1), DailyOutboundBudget.Limit("native", maximum.subtract(BigInteger.ONE), maximum))
+        val exact = engine.open("actor", evm, "exact", Purpose.WITHDRAW, firstHash)
+        engine.reserve(exact.id, nonce(2), DailyOutboundBudget.Limit("native", BigInteger.ONE, maximum))
+        val overflow = engine.open("actor", evm, "one-too-many", Purpose.WITHDRAW, firstHash)
+        assertThrows<OutboundLedger.Conflict> {
+            engine.reserve(overflow.id, nonce(3), DailyOutboundBudget.Limit("native", BigInteger.ONE, maximum))
+        }
+        assertThat(engine.find(overflow.id)?.phase).isEqualTo(Phase.REQUESTED)
+    }
+
+    @Test
+    fun `UTC midnight allows a new day but an idempotent request is not charged twice`() {
+        val yesterday = ledger(startDay)
+        val today = ledger(nextDay)
+        val durable = yesterday.open("actor", evm, "a", Purpose.WITHDRAW, firstHash)
+        yesterday.reserve(durable.id, nonce(1), cap(2, 2))
+        assertThat(today.reserve(durable.id, nonce(1), cap(2, 2)).phase).isEqualTo(Phase.RESERVED)
+        assertThrows<OutboundLedger.Conflict> { today.reserve(durable.id, nonce(1), cap(1, 2)) }
+        val second = today.open("actor", evm, "b", Purpose.WITHDRAW, firstHash)
+        assertThat(today.reserve(second.id, nonce(2), cap(2, 2)).phase).isEqualTo(Phase.RESERVED)
+        // Releasing the earlier claim refunds only the original UTC day.
+        today.cancelBeforeSigning(durable.id)
+        val third = today.open("actor", evm, "c", Purpose.WITHDRAW, firstHash)
+        assertThrows<OutboundLedger.Conflict> { today.reserve(third.id, nonce(3), cap(1, 2)) }
+        assertThat(yesterday.reserve(third.id, nonce(3), cap(2, 2)).phase).isEqualTo(Phase.RESERVED)
+    }
+
+    @Test
+    fun `asset budgets are independent and conflicting resource rollback does not consume them`() {
+        val engine = ledger(startDay)
+        val first = engine.open("actor", evm, "native", Purpose.WITHDRAW, firstHash)
+        engine.reserve(first.id, nonce(1), cap(2, 2))
+        val tokenHold = cap(2, 2, "erc20:fixture")
+        val second = engine.open("actor", evm, "token", Purpose.WITHDRAW, firstHash)
+        assertThrows<OutboundLedger.Conflict> { engine.reserve(second.id, nonce(1), tokenHold) }
+        assertThat(engine.reserve(second.id, nonce(2), tokenHold).phase).isEqualTo(Phase.RESERVED)
+        assertThrows<OutboundLedger.Conflict> { engine.reserve(second.id, nonce(2), cap(2, 2)) }
+    }
+
+    @Test
+    fun `unknown submission cannot refund limits while cancellation before signing can`() {
+        val engine = ledger(startDay)
+        val first = engine.open("actor", evm, "cancelled", Purpose.WITHDRAW, firstHash)
+        engine.reserve(first.id, nonce(1), cap(2, 2))
+        engine.cancelBeforeSigning(first.id)
+        engine.cancelBeforeSigning(first.id)
+        val later = engine.open("actor", evm, "later", Purpose.WITHDRAW, firstHash)
+        engine.reserve(later.id, nonce(2), cap(2, 2))
+        engine.beginSigning(later.id)
+        engine.recordSigned(later.id, firstHash)
+        engine.beginSubmission(later.id)
+        engine.markUnknown(later.id)
+        assertThrows<OutboundLedger.Conflict> { engine.cancelBeforeSigning(later.id) }
+        val third = engine.open("actor", evm, "third", Purpose.WITHDRAW, firstHash)
+        assertThrows<OutboundLedger.Conflict> { ledger(startDay).reserve(third.id, nonce(3), cap(1, 2)) }
+    }
+
+    private fun cap(amount: Long, maximum: Long, asset: String = "native") =
+        DailyOutboundBudget.Limit(asset, BigInteger.valueOf(amount), BigInteger.valueOf(maximum))
+
+    private fun nonce(value: Long) = listOf(Resource.EvmNonce(evm, account, BigInteger.valueOf(value)))
+
+    // Deliberately set a non-UTC clock zone. Both days must be based on UTC instants.
+    private val startDay = Clock.fixed(Instant.parse("2026-12-22T23:59:59Z"), ZoneOffset.ofHours(-5))
+    private val nextDay = Clock.fixed(Instant.parse("2026-12-23T00:00:00Z"), ZoneOffset.ofHours(-5))
+
     private fun source(): DriverManagerDataSource {
         val fixturePassword = System.getenv("WALLET_LEDGER_FIXTURE_PASSWORD")
         if (fixturePassword == null) {
@@ -201,8 +302,8 @@ class OutboundLedgerTest {
         )
     }
 
-    private fun ledger(): OutboundLedger = source().let { db ->
-        OutboundLedger(JdbcTemplate(db), DataSourceTransactionManager(db))
+    private fun ledger(clock: Clock = Clock.systemUTC()): OutboundLedger = source().let { db ->
+        OutboundLedger(JdbcTemplate(db), DataSourceTransactionManager(db), clock)
     }
 
     private fun <T : Any> concurrently(number: Int, task: () -> T): List<T> {

@@ -1,6 +1,9 @@
 package com.wallet.biz.outbound
 
 import java.math.BigInteger
+import java.time.Clock
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.HexFormat
 import java.util.Locale
 import java.util.UUID
@@ -15,7 +18,12 @@ import org.springframework.transaction.support.TransactionTemplate
  * Durable outbound primitives for offline testing. No HTTP endpoint, scheduler,
  * wallet RPC, signer, or broadcast client is connected to this class.
  */
-internal class OutboundLedger(private val jdbc: JdbcOperations, transactionManager: PlatformTransactionManager) {
+internal class OutboundLedger(
+    private val jdbc: JdbcOperations,
+    transactionManager: PlatformTransactionManager,
+    private val clock: Clock = Clock.systemUTC()
+) {
+    private val dailyBudget = DailyOutboundBudget(jdbc)
     // A caller must not carry these locks across sign/RPC or roll a reservation
     // back after interacting with the outside world.
     private val transactions = TransactionTemplate(transactionManager).apply {
@@ -73,7 +81,7 @@ internal class OutboundLedger(private val jdbc: JdbcOperations, transactionManag
         jdbc.query("$SELECT WHERE intent_id=?", rowMapper, id).singleOrNull()?.intent
 
     /** All resources are claimed as one transaction. Competing rows cannot each acquire a portion. */
-    fun reserve(id: String, resources: List<Resource>): Intent {
+    fun reserve(id: String, resources: List<Resource>, daily: DailyOutboundBudget.Limit? = null): Intent {
         require(resources.isNotEmpty() && resources.size <= 250)
         val wanted = resources.map { it.key() }.sorted()
         require(wanted.distinct() == wanted && wanted.map { it.kind }.distinct().size == 1)
@@ -83,9 +91,11 @@ internal class OutboundLedger(private val jdbc: JdbcOperations, transactionManag
             require(wanted.all { it.network == row.network })
             if (row.phase == Phase.RESERVED) {
                 if (held(id) != wanted) throw Conflict("This intent already holds different resources")
+                dailyBudget.requireReplay(row, daily)
                 return@atomic row
             }
             ensure(row, Phase.REQUESTED)
+            if (daily != null) dailyBudget.claim(row, LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC), daily)
             for (key in wanted) {
                 try {
                     jdbc.update(
@@ -163,6 +173,7 @@ internal class OutboundLedger(private val jdbc: JdbcOperations, transactionManag
         val row = lock(id)
         if (row.phase == Phase.CANCELLED_PRE_SIGN) return@atomic row
         ensure(row, Phase.REQUESTED, Phase.RESERVED)
+        dailyBudget.releaseBeforeSigning(row)
         jdbc.update("DELETE FROM wallet_outbound_reservation WHERE intent_id=?", id)
         change(row, Phase.CANCELLED_PRE_SIGN)
     }

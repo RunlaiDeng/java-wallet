@@ -77,3 +77,15 @@ nonce access, signing, or RPC.
 The guard is a v1 user-withdrawal entry check, not a substitute for durable
 reservations, coordinated policy updates, separate signer credentials,
 or review of independent sweeps and fee-funding jobs.
+
+## Offline accounting extension
+
+The daily-budget SQL migration layers on top of the disconnected outbound
+ledger. In this candidate, apply both migrations only in isolated fixture
+databases. A UTC-day bucket is scoped by canonical network and asset. Exact
+unsigned amounts are reserved in the same transaction as a spend resource,
+without exceeding a configured maximum. Replays retain the first day's
+charge. Only a pre-sign cancellation refunds the original day; signing,
+network timeout and a reorganization never do. Existing v1 requests still
+reject configured positive daily caps until a production adapter provides
+authority, canonical asset identity, a trusted UTC clock and complete routing.
