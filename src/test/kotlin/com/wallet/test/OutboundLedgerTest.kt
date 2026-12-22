@@ -7,6 +7,7 @@ import com.wallet.biz.outbound.OutboundLedger.Purpose
 import com.wallet.biz.outbound.OutboundLedger.Resource
 import java.math.BigInteger
 import java.nio.file.Path
+import java.sql.Connection
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -16,7 +17,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -35,6 +38,9 @@ class OutboundLedgerTest {
     @TempDir
     private lateinit var directory: Path
 
+    private lateinit var fixtureDatabase: DriverManagerDataSource
+    private var h2Anchor: Connection? = null
+
     private val evm = "eip155:1"
     private val bitcoin = "bip122:" + "0".repeat(31) + "1"
     private val account = "0x" + "aA".repeat(20)
@@ -44,6 +50,8 @@ class OutboundLedgerTest {
 
     @BeforeEach
     fun schema() {
+        fixtureDatabase = buildSource()
+        keepH2Open()
         val db = source()
         ResourceDatabasePopulator(
             FileSystemResource("db/migrations/2026-12-22-outbound-ledger.sql"),
@@ -58,7 +66,29 @@ class OutboundLedgerTest {
         }
     }
 
-    @Test
+    @AfterEach
+    fun closeH2Anchor() {
+        h2Anchor?.close()
+        h2Anchor = null
+    }
+
+    private fun keepH2Open() {
+        if (fixtureDatabase.url?.startsWith("jdbc:h2:") != true) return
+        val connection = fixtureDatabase.connection
+        try {
+            // MODE is database-wide in H2, not a property of one worker.
+            // Initialize it once on a retained connection before concurrent
+            // opens; don't let the engine close and reopen in Regular mode
+            // between short-lived fixture transactions.
+            connection.createStatement().use { it.execute("SET MODE MySQL") }
+            h2Anchor = connection
+        } catch (exception: Exception) {
+            connection.close()
+            throw exception
+        }
+    }
+
+    @RepeatedTest(8)
     fun `idempotent concurrent creation survives reopening the file database`() {
         val gates = concurrently(6) {
             ledger().open("operator/7", evm, "withdraw.2026-01", Purpose.WITHDRAW, firstHash)
@@ -66,7 +96,12 @@ class OutboundLedgerTest {
         assertThat(gates.map { it.id }.distinct()).hasSize(1)
         val durable = ledger().find(gates.first().id)
         assertThat(durable).isEqualTo(gates.first())
+        // Every worker is finished: close the last H2 connection and then
+        // reopen from disk on one thread. Actual MySQL uses new JDBC sessions.
+        closeH2Anchor()
+        keepH2Open()
         val reopened = ledger()
+        assertThat(reopened.find(gates.first().id)).isEqualTo(durable)
         assertThrows<OutboundLedger.Conflict> {
             reopened.open("operator/7", evm, "withdraw.2026-01", Purpose.WITHDRAW, secondHash)
         }
@@ -286,11 +321,13 @@ class OutboundLedgerTest {
     private val startDay = Clock.fixed(Instant.parse("2026-12-22T23:59:59Z"), ZoneOffset.ofHours(-5))
     private val nextDay = Clock.fixed(Instant.parse("2026-12-23T00:00:00Z"), ZoneOffset.ofHours(-5))
 
-    private fun source(): DriverManagerDataSource {
+    private fun source(): DriverManagerDataSource = fixtureDatabase
+
+    private fun buildSource(): DriverManagerDataSource {
         val fixturePassword = System.getenv("WALLET_LEDGER_FIXTURE_PASSWORD")
         if (fixturePassword == null) {
             return DriverManagerDataSource(
-                "jdbc:h2:file:${directory.resolve("outbound").toAbsolutePath()};MODE=MySQL;LOCK_TIMEOUT=10000", "sa", ""
+                "jdbc:h2:file:${directory.resolve("outbound").toAbsolutePath()};DB_CLOSE_DELAY=0;LOCK_TIMEOUT=10000", "sa", ""
             )
         }
         val ciRun = System.getenv("GITHUB_RUN_ID")
