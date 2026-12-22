@@ -193,9 +193,10 @@ internal class DurableFixture(dir: Path) : AutoCloseable {
         ResourceDatabasePopulator(
             FileSystemResource("db/migrations/2026-12-22-outbound-ledger.sql"),
             FileSystemResource("db/migrations/2026-12-22-outbound-daily-budget.sql"),
-            FileSystemResource("db/migrations/2026-12-22-evm-outbound-lane.sql")
+            FileSystemResource("db/migrations/2026-12-22-evm-outbound-lane.sql"),
+            FileSystemResource("db/migrations/2026-12-22-evm-receipt-observation.sql")
         ).execute(source)
-        for (table in listOf("wallet_outbound_evm_lane", "wallet_outbound_day_hold", "wallet_outbound_day_budget",
+        for (table in listOf("wallet_evm_receipt_observation", "wallet_outbound_evm_lane", "wallet_outbound_day_hold", "wallet_outbound_day_budget",
             "wallet_outbound_reservation", "wallet_outbound_intent")) jdbc.update("DELETE FROM $table")
         if (mysql) engine().verifyDurableSchema()
     }
@@ -205,7 +206,7 @@ internal class DurableFixture(dir: Path) : AutoCloseable {
     override fun close() { anchor?.close() }
 }
 
-private fun mysqlFixtureSource(): DriverManagerDataSource {
+internal fun mysqlFixtureSource(): DriverManagerDataSource {
     val runId = System.getenv("GITHUB_RUN_ID")
     val password = System.getenv("WALLET_LEDGER_FIXTURE_PASSWORD")
     check(System.getenv("GITHUB_ACTIONS") == "true" && runId != null && runId.matches(Regex("[0-9]+")))

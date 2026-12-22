@@ -133,11 +133,51 @@ legacy sending with unresolved rows.
 - Unknown, failed-to-record, or interrupted signing/submission keeps the
   active account lane, even when the node's pending nonce advances. A known
   matching response releases the lane and retains a floor and nonce record.
-  There is no automatic canonical-chain confirmation, account unlock,
-  direct recovery endpoint, or timeout-based refund in this stage. Operators
-  must independently reconcile interrupted or reorganized transactions;
-  consumers must not interpret a submitted hash as finality.
+  No automatic confirmation transition, account unlock, resend or
+  timeout-based refund exists. Operators must review interrupted and
+  reorganized transactions; a submitted hash is not finality.
 
 The CI acceptance uses temporary H2 and MySQL, synthetic node and signer
 substitutes, and separate JVM workers against the same disposable MySQL store.
 It does not verify a real chain, own funds, or a production deployment.
+
+## Optional EVM receipt observation (disabled by default)
+
+1. Keep the three durable migrations above, then apply
+   `db/migrations/2026-12-22-evm-receipt-observation.sql`.
+2. On the isolated wallet, set `WALLET_DURABLE_EVM_ENABLED=true` and
+   `WALLET_EVM_RECEIPT_OBSERVATION_ENABLED=true`. Choose an inclusion depth
+   with `WALLET_EVM_RECEIPT_CONFIRMATION_TARGET` (default 12, range 1–10000).
+3. An authenticated operator can POST `/wallet/v1/observe_send_receipt`
+   with the same `Idempotency-Key` used for their original withdrawal. The
+   request has no transaction hash or URL input. It uses only the configured
+   EVM node and a stored validated transaction with a reserved nonce and a
+   recorded or attempted submission. Disabled, wrong-scope or unsubmitted
+   requests never contact a node. The original `send_status` GET remains a
+   separate database-only read.
+
+Only `eth_chainId`, `eth_getTransactionByHash`,
+`eth_getTransactionReceipt`, `eth_blockNumber` and
+`eth_getBlockByNumber` are sent. Transaction and receipt coordinates must
+agree with the authorized chain, stored transaction and nonce, and the hash
+must appear at the same transaction index in the block returned by number.
+The node is a trusted operational dependency; this is not a light-client
+proof or an independent consensus quorum.
+
+`NOT_SEEN` and `PENDING` are observations, not negative payment proof.
+`INCLUDED`/`DEPTH_REACHED` give block/confirmation decimally encoded
+strings and separate execution status (`SUCCESS` or `REVERTED`). Reaching
+the configured depth is not protocol finality. Successful execution does not
+verify that a recipient received any amount or token. A malformed/missing
+response does not become a confirmation or a reorg. A twice-confirmed
+canonical change at the stored anchor height is reported as
+`REORG_DETECTED` and retained across restarts for operator review. The
+returned block in that state is the prior anchor, not a new inclusion.
+There is deliberately no reset or automatic re-inclusion action.
+
+Only the evidence table is written; an observation never changes payout
+phase, nonce, daily limits, reservation or active account lane, and does
+not call the signer or broadcast a transaction. Unknown outcomes remain
+held. The compatibility boundary is the pinned legacy EIP-155 EVM sender,
+not EIP-1559, arbitrary chain IDs, ERC-20 credit interpretation or non-EVM
+withdrawals. Use only a reviewed, trusted node supporting these fields.
