@@ -5,12 +5,15 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
-def source = providers.gradleProperty('tokencoreCandidateZip').getOrElse('.wallet-candidate/tokencore-3.0.0-maven.zip')
+def source = providers.gradleProperty('tokencoreCandidateZip').getOrElse('.wallet-candidate/tokencore-candidate-maven.zip')
 def pinnedArchive = new File(source).absolute ? new File(source) : new File(settingsDir, source)
 def pins = new Properties()
 new File(settingsDir, 'gradle/tokencore-candidate.properties').withInputStream { pins.load(it) }
 def version = pins.getProperty('version')
 def archiveHash = pins.getProperty('archiveSha256')
+if (!(version ==~ /[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?/) || !(archiveHash ==~ /[a-f0-9]{64}/)) {
+  throw new GradleException('Missing or malformed Tokencore candidate pin')
+}
 def sha256 = { File p ->
   def md = MessageDigest.getInstance('SHA-256')
   p.withInputStream { input ->

@@ -4,4 +4,4 @@ build
 .env
 data
 .wallet-candidate/*
-!.wallet-candidate/tokencore-3.0.0-maven.zip
+!.wallet-candidate/tokencore-candidate-maven.zip

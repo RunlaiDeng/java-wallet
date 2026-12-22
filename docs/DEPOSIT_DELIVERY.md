@@ -2,10 +2,12 @@
 
 This branch is **3.0.0-dev**, not a release. Candidate CI rebuilds Tokencore from
 pinned source and checks that the resulting bytes exactly match the publicly
-visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51144185011)
-for commit `833208a7b8e123fb147cbaa038e6b8611b3ec5be`. The Maven ZIP and each
+visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51148742193)
+for commit `4463e83885e8a435bb912c9cf2f6fbc40e06b4cd`. The Maven ZIP and each
 of its three module JAR/POM pairs are pinned before loading; only the core
-module is linked into the wallet. The build uses no JitPack. Nothing here signs,
+module is linked into the wallet. Solana HD and ATA fixtures verify the SDK
+on the wallet classpath only; **Solana is not enabled in wallet endpoints**.
+The build uses no JitPack. Nothing in the deposit protocol signs,
 broadcasts, or changes the status of a blockchain transaction.
 
 ## Candidate build
@@ -16,16 +18,16 @@ pinned public source and verifies the exact bytes. Then run
 `./gradlew clean check bootJar` or start Compose.
 
 Alternatively, download the indicated CI artifact, extract its
-`tokencore-3.0.0-maven.zip` locally, and verify SHA-256
-`98a989e51fb3fda0121188a6c76dc1299de6a0735a0cb427db329e0224d2a87f`. Then:
+`tokencore-3.0.0-rc.12-maven.zip` locally, and verify SHA-256
+`ff756c16554edf3ac418d3f7e24fff5b4593ad46ed3dfc2ae86e3cd434600cf3`. Then:
 
 ```sh
-./gradlew -PtokencoreCandidateZip=/absolute/path/to/tokencore-3.0.0-maven.zip clean check bootJar
+./gradlew -PtokencoreCandidateZip=/absolute/path/to/tokencore-3.0.0-rc.12-maven.zip clean check bootJar
 ```
 
 The candidate package cannot be selected by an unverified default. A local
 Compose build expects the same verified ZIP at
-`.wallet-candidate/tokencore-3.0.0-maven.zip`, which is not committed. If the CI
+`.wallet-candidate/tokencore-candidate-maven.zip`, which is not committed. If the CI
 artifact expires, reproduce `releaseBundle` from the exact commit and check
 the same ZIP digest; never substitute another core without revalidation.
 

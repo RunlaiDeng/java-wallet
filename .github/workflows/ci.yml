@@ -12,28 +12,31 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
-      - uses: gradle/actions/wrapper-validation@v4
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@d9d69bd53b82c40a04b07db222e699e178d0a04e # v6.5.0
+        with:
+          validate-wrappers: true
       - name: Reproduce and verify the pinned unpublished Maven artifact
         run: ./scripts/prepare-tokencore-candidate.sh
       - name: Compile and test the exact candidate
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon -PtokencoreCandidateZip=.wallet-candidate/tokencore-3.0.0-maven.zip clean check bootJar
+          ./gradlew --no-daemon clean check bootJar
           jar=build/libs/java-wallet-3.0.0-dev.jar
-          actual="$(unzip -p "$jar" BOOT-INF/lib/tokencore-3.0.0.jar | sha256sum | cut -d' ' -f1)"
-          test "$actual" = d9e23af52a702c695566ad9665631038bbd6c8da15ef57af0a61b5090ad42cc9
+          core_version="$(sed -n 's/^version=//p' gradle/tokencore-candidate.properties)"
+          expected="$(sed -n 's/^tokencore\.jar=//p' gradle/tokencore-candidate.properties)"
+          actual="$(unzip -p "$jar" "BOOT-INF/lib/tokencore-${core_version}.jar" | sha256sum | cut -d' ' -f1)"
+          test "$actual" = "$expected"
           if jar tf "$jar" | grep -E 'BOOT-INF/lib/(bitcoin-cash-converter-|FilecoinJ-|trident-0\.0\.3|okhttp-[23]\.|querydsl-jpa-5\.)'; then
             echo 'Outdated dependency present in wallet JAR'; exit 1
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: ack-test-report

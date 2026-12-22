@@ -43,9 +43,15 @@ jq -e 'length == 1 and .[0].id == "9007199254740993" and .[0].amount == "42.2500
 [[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$base/wallet/v1/get_hot_address?chain=ETHEREUM&type=100")" = 403 ]]
 curl --noproxy '*' -fsS -H 'access_token: isolated-fixture-other' "$base/wallet/v1/get_new_deposit" | jq -e '.code == 509'
 [[ "$(curl --noproxy '*' -sS -X POST -o /dev/null -w '%{http_code}' "${reader[@]}" "$pending/ack")" = 400 ]]
-[[ "$(curl --noproxy '*' -sS -X POST -o /dev/null -w '%{http_code}' "${reader[@]}" "$ack")" = 204 ]]
+# Concurrent duplicate calls act on one row, even before the app restart.
+workers=()
+for _ in {1..6}; do
+  (test "$(curl --noproxy '*' -sS -X POST -o /dev/null -w '%{http_code}' "${reader[@]}" "$ack")" = 204) &
+  workers+=("$!")
+done
+for worker in "${workers[@]}"; do wait "$worker"; done
 "${compose[@]}" restart app
 health
 curl --noproxy '*' -fsS "${reader[@]}" "$pending" | jq -e 'length == 1 and .[0].id == "9007199254740994"'
 [[ "$(curl --noproxy '*' -sS -X POST -o /dev/null -w '%{http_code}' "${reader[@]}" "$ack")" = 204 ]]
-echo 'MySQL 8.4: exact amounts, non-destructive poll, role rejection, ACK idempotency and process restart passed.'
+echo 'MySQL 8.4: exact amounts, non-destructive poll, role rejection, concurrent ACK idempotency and process restart passed.'

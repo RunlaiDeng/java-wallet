@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-out="$root/.wallet-candidate/tokencore-3.0.0-maven.zip"
-expected=98a989e51fb3fda0121188a6c76dc1299de6a0735a0cb427db329e0224d2a87f
-commit=833208a7b8e123fb147cbaa038e6b8611b3ec5be
+pin="$root/gradle/tokencore-candidate.properties"
+out="$root/.wallet-candidate/tokencore-candidate-maven.zip"
+expected="$(sed -n 's/^archiveSha256=//p' "$pin")"
+commit="$(sed -n 's/^sourceCommit=//p' "$pin")"
+version="$(sed -n 's/^version=//p' "$pin")"
+[[ "$expected" =~ ^[a-f0-9]{64}$ && "$commit" =~ ^[a-f0-9]{40}$ && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
 sha_check() {
   if command -v sha256sum >/dev/null; then
     printf '%s  %s\n' "$expected" "$1" | sha256sum --check
@@ -20,7 +23,7 @@ git -C "$work" fetch --quiet --depth 1 https://github.com/RunlaiDeng/tokencore.g
 test "$(git -C "$work" rev-parse FETCH_HEAD)" = "$commit"
 git -C "$work" checkout --quiet --detach FETCH_HEAD
 (cd "$work" && ./gradlew --no-daemon clean build releaseBundle)
-zip="$work/build/distributions/tokencore-3.0.0-maven.zip"
+zip="$work/build/distributions/tokencore-${version}-maven.zip"
 sha_check "$zip"
 mv -- "$zip" "$out"
 printf 'Verified %s (unpublished build input, not a Release).\n' "$out"
