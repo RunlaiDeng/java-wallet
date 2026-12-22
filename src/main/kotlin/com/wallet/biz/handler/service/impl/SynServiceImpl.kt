@@ -11,7 +11,7 @@ import com.wallet.biz.xservice.WalletXService
 import com.wallet.entity.domain.*
 import com.wallet.biz.handler.service.SynService
 import com.wallet.biz.mq.PushComponent
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.json.JsonMapper
 import com.wallet.biz.cache.CacheService
 import org.consenlabs.tokencore.wallet.model.ChainType
 import org.springframework.beans.factory.annotation.Autowired
@@ -493,5 +493,5 @@ class SynServiceImpl : SynService {
 
     @Autowired
     lateinit var walletWaitImportService: WaitImportService
-    private val obj = ObjectMapper()
+    private val obj = JsonMapper.builder().build()
 }

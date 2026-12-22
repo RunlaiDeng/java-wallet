@@ -1,49 +1,82 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
-  id 'org.springframework.boot' version '3.1.3'
-  id 'io.spring.dependency-management' version '1.1.4'
-  id 'org.jetbrains.kotlin.jvm' version '1.9.10'
-  id 'org.jetbrains.kotlin.plugin.spring' version '1.9.10'
+  id 'org.springframework.boot' version '4.2.1'
+  id 'org.jetbrains.kotlin.jvm' version '2.4.21'
+  id 'org.jetbrains.kotlin.plugin.spring' version '2.4.21'
 }
 
 group = 'com.wallet'
 version = '3.0.0'
 
-java { sourceCompatibility = JavaVersion.VERSION_17 }
+java {
+  toolchain {
+    languageVersion = JavaLanguageVersion.of(21)
+  }
+}
+kotlin {
+  jvmToolchain(21)
+  compilerOptions {
+    jvmTarget = JvmTarget.JVM_21
+    javaParameters = true
+  }
+}
+
 repositories {
-  mavenLocal()
-  maven { url 'https://maven.aliyun.com/repository/public/' }
-  maven { url 'https://jitpack.io' }
   mavenCentral()
+  exclusiveContent {
+    forRepository { maven { url = uri('https://jitpack.io') } }
+    filter {
+      includeModule('com.github.galaxyscitech', 'tokencore')
+      includeModule('com.github.sealedtx', 'bitcoin-cash-converter')
+      includeModule('com.github.paipaipaipai', 'FilecoinJ')
+      includeModule('com.github.lailaibtc', 'trident')
+      includeModule('com.github.lailaibtc.trident', 'abi')
+      includeModule('com.github.lailaibtc.trident', 'core')
+      includeModule('com.github.lailaibtc.trident', 'utils')
+      includeModule('com.github.alphazero', 'Blake2b')
+    }
+  }
 }
 
 dependencies {
-  implementation "org.jetbrains.kotlin:kotlin-stdlib"
-  implementation "org.jetbrains.kotlin:kotlin-reflect"
-  implementation 'org.springframework.boot:spring-boot-starter-web'
+  implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
+  implementation 'org.jetbrains.kotlin:kotlin-reflect'
+  implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+  implementation 'org.springframework.boot:spring-boot-starter-restclient'
   implementation 'org.springframework.boot:spring-boot-starter-cache'
   implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
-  implementation 'com.zaxxer:HikariCP:5.0.1'
-  implementation 'com.mysql:mysql-connector-j:8.2.0'
-  implementation 'org.apache.commons:commons-lang3:3.14.0'
-  implementation 'commons-beanutils:commons-beanutils:1.9.4'
-  implementation 'org.web3j:core:4.10.3'
-  implementation 'wf.bitcoin:bitcoin-rpc-client:1.2.4'
-  implementation 'com.github.ben-manes.caffeine:caffeine:3.1.8'
-  implementation 'com.github.sealedtx:bitcoin-cash-converter:1.0'
-  implementation 'com.github.galaxyscitech:tokencore:2.0.1'
   implementation 'org.springframework.boot:spring-boot-starter-actuator'
   implementation 'io.micrometer:micrometer-registry-prometheus'
-  implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.3.0'
-  implementation 'commons-codec:commons-codec:1.16.0'
+  implementation 'tools.jackson.module:jackson-module-kotlin'
+  implementation 'org.apache.commons:commons-lang3'
+  implementation 'commons-codec:commons-codec'
+  implementation 'org.springframework.security:spring-security-crypto'
+  implementation 'com.github.ben-manes.caffeine:caffeine'
+  runtimeOnly 'com.mysql:mysql-connector-j'
+  implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.3.0'
+
+  // Wallet protocol compatibility: upgrade these only with per-chain vector coverage.
+  implementation 'org.web3j:core:4.10.3'
+  implementation 'wf.bitcoin:bitcoin-rpc-client:1.2.4'
+  implementation 'com.github.sealedtx:bitcoin-cash-converter:1.0'
+  implementation 'com.github.galaxyscitech:tokencore:2.0.1'
   implementation 'org.bitcoinj:bitcoinj-core:0.14.7'
   implementation 'io.github.qyvlik:io.eblock.eos-eos4j:1.0.1'
-  implementation 'com.querydsl:querydsl-sql:5.0.0'
-  implementation 'com.querydsl:querydsl-jpa:5.0.0'
-  testImplementation 'org.springframework.boot:spring-boot-starter-test'
+  implementation 'com.querydsl:querydsl-sql:5.1.0'
+  implementation 'com.querydsl:querydsl-jpa:5.1.0:jakarta'
+
+  testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+  testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+  testRuntimeOnly 'com.h2database:h2'
 }
 
-tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
-  kotlinOptions.jvmTarget = '17'
+tasks.named('test') {
+  useJUnitPlatform()
+}
+
+tasks.named('jar') {
+  enabled = false
 }
 
 springBoot {

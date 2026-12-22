@@ -6,8 +6,16 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 data class WalletProperties(
     var signing: SigningProps = SigningProps(),
     var externalSigner: ExternalSignerProps = ExternalSignerProps(),
-    var tokencore: TokencoreProps = TokencoreProps()
+    var tokencore: TokencoreProps = TokencoreProps(),
+    var cors: CorsProps = CorsProps(),
+    var operations: OperationsProps = OperationsProps()
 ) {
+    data class CorsProps(var allowedOrigins: List<String> = emptyList())
+    data class OperationsProps(
+        var autoCreateHotAddresses: Boolean = false,
+        var withdrawEnabled: Boolean = false,
+        var keyExportEnabled: Boolean = false
+    )
     data class SigningProps(
         /** Default when wallet_chain_config.signing_backend is null */
         var defaultBackend: String = "TOKENCORE"
@@ -16,7 +24,8 @@ data class WalletProperties(
     data class ExternalSignerProps(
         var baseUrl: String = "",
         var connectTimeoutMs: Int = 5000,
-        var readTimeoutMs: Int = 30000
+        var readTimeoutMs: Int = 30000,
+        var allowLocalFallback: Boolean = false
     )
 
     /** Chain id strings passed to tokencore signTransaction (mainnet vs testnet). */

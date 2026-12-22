@@ -1,9 +1,1 @@
-centos8环境
-
-先跑deploy.sh脚本
-
-配置好application 里面的数据库连接后
-
-再跑start.sh脚本
-
-如果自己的本地环境，自己研究一下两个shell脚本里面路径，改一下目录，还有数据库等
+旧版 CentOS 部署流程已停用。新部署从 README_CN.md 的本地 Compose 开始；迁移请先备份并参阅 docs/MODERNIZATION.md。

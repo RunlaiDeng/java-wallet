@@ -7,9 +7,10 @@ enum class SigningBackend {
     companion object {
         fun parse(raw: String?, defaultBackend: SigningBackend): SigningBackend {
             if (raw.isNullOrBlank()) return defaultBackend
-            return when (raw.uppercase()) {
+            return when (raw.trim().uppercase(java.util.Locale.ROOT)) {
+                "TOKENCORE" -> TOKENCORE
                 "EXTERNAL" -> EXTERNAL
-                else -> TOKENCORE
+                else -> throw IllegalStateException("Invalid signing backend configuration")
             }
         }
     }

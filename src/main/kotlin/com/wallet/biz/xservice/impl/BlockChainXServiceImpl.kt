@@ -12,7 +12,7 @@ import com.wallet.biz.utils.ETHUtils
 import com.wallet.biz.utils.OMNIUtils
 import com.wallet.biz.xservice.BlockChainXService
 import com.wallet.biz.xservice.WalletXService
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 import com.wallet.biz.log.impl.LogService
 import org.consenlabs.tokencore.wallet.model.ChainType
 import org.springframework.beans.factory.annotation.Autowired
@@ -119,10 +119,11 @@ open class BlockChainXServiceImpl : BlockChainXService, LogService() {
                 val limit = getTransactionByHashPo.limit ?: 10
                 val url = "https://api.blockcypher.com/v1/$symbol/main/addrs/${getTransactionByHashPo.address}"
                 val node = restTemplate.getForObject(url, JsonNode::class.java)
-                if (node["error"] != null) throw BizException(404, node["error"].toString())
+                    ?: throw BizException(404, "Empty transaction history")
+                if (node.hasNonNull("error")) throw BizException(404, "Transaction history unavailable")
                 log("根据adress查询交易列表hash，根据hash再依次查询交易详情")
-                val txs = node["txrefs"].take(limit).map {
-                    val txid = it["tx_hash"].asText()
+                val txs = node.path("txrefs").take(limit).map {
+                    val txid = it.path("tx_hash").asString()
                     getTransactionByHashPo.type = 100
                     getTransactionByHashPo.hash = txid
                     getTransaction(getTransactionByHashPo).first()
@@ -163,21 +164,18 @@ open class BlockChainXServiceImpl : BlockChainXService, LogService() {
         val vo = GetRecommendFeeVo()
         when (chain) {
             ChainType.BITCOIN -> {
-                val node = restTemplate.getForObject(
-                    "https://bitcoinfees.earn.com/api/v1/fees/recommended",
-                    JsonNode::class.java
-                )
-                vo.slow = node["hourFee"].longValue()
-                vo.medium = node["halfHourFee"].longValue()
-                vo.fast = node["fastestFee"].longValue()
+                vo.slow = rpcClient.getSatPerByte(chain, 6)
+                vo.medium = rpcClient.getSatPerByte(chain, 3)
+                vo.fast = rpcClient.getSatPerByte(chain, 2)
             }
             ChainType.ETHEREUM -> {
-                val node =
-                    restTemplate.getForObject("https://ethgasstation.info/json/ethgasAPI.json", JsonNode::class.java)
-                vo.slow = node["safeLow"].longValue() / 10
-                vo.medium = node["average"].longValue() / 10
-                vo.fast = node["fast"].longValue() / 10
+                // eth_gasPrice gives one quote, not three independent confirmation targets.
+                val gas = rpcClient.getGasPrice().toLong()
+                vo.slow = gas
+                vo.medium = gas
+                vo.fast = gas
             }
+            else -> throw BizException(ErrorCode.NO_THIS_CHAIN_TYPE)
         }
 
         return vo

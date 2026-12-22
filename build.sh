@@ -1,6 +1,5 @@
-#!/bin/bash
-set -e
-./gradlew bootJar --no-daemon -x test
-rm -rf build/dist
+#!/usr/bin/env bash
+set -euo pipefail
+./gradlew --no-daemon clean check bootJar
 mkdir -p build/dist
-cp build/libs/*.jar build/dist/
+cp build/libs/java-wallet-*.jar build/dist/

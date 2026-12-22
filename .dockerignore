@@ -1,0 +1,9 @@
+.git
+.gradle
+build
+.env
+.env.*
+data
+logs
+**/*.jks
+**/*.p12

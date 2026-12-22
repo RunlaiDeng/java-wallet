@@ -1,24 +1,25 @@
 server:
   port: ${SERVER_PORT:8080}
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  forward-headers-strategy: none
 
 spring:
   application:
     name: wallet-app
   datasource:
-    url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/wallet_db?allowMultiQueries=true&useSSL=false&characterEncoding=UTF-8&autoReconnect=true}
-    username: ${DB_USERNAME:root}
+    url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/wallet_db}
+    username: ${DB_USERNAME:wallet}
     password: ${DB_PASSWORD:}
     hikari:
       maximum-pool-size: ${DB_POOL_MAX:20}
       minimum-idle: ${DB_POOL_MIN:2}
   jpa:
     hibernate:
-      ddl-auto: none
+      ddl-auto: validate
     show-sql: false
     open-in-view: false
     properties:
       hibernate:
-        dialect: org.hibernate.dialect.MySQLDialect
         jdbc:
           batch_size: 50
         order_inserts: true
@@ -27,7 +28,8 @@ spring:
     type: caffeine
 
 keystore:
-  dir: ${KEYSTORE_DIR:/data/keystores}
+  enabled: ${WALLET_KEYSTORE_ENABLED:false}
+  dir: ${KEYSTORE_DIR:./data/keystores}
   password: ${WALLET_KEYSTORE_PASSWORD:${KEYSTORE_PASSWORD:}}
   eosDepositAddress: ${EOS_DEPOSIT_ADDRESS:}
 
@@ -35,15 +37,21 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus,metrics
+        include: health,info,prometheus
   endpoint:
     health:
-      show-details: when_authorized
+      show-details: never
   metrics:
     tags:
       application: ${spring.application.name}
 
 wallet:
+  scheduler:
+    enabled: ${WALLET_SCHEDULER_ENABLED:false}
+  operations:
+    auto-create-hot-addresses: ${WALLET_AUTO_CREATE_HOT_ADDRESSES:false}
+    withdraw-enabled: ${WALLET_WITHDRAW_ENABLED:false}
+    key-export-enabled: ${WALLET_KEY_EXPORT_ENABLED:false}
   signing:
     # TOKENCORE | EXTERNAL — per-chain override in wallet_chain_config.signing_backend when column exists; see WalletChainProperties
     default-backend: TOKENCORE
@@ -56,10 +64,15 @@ wallet:
     base-url: ${EXTERNAL_SIGNER_BASE_URL:}
     connect-timeout-ms: ${EXTERNAL_SIGNER_CONNECT_TIMEOUT_MS:5000}
     read-timeout-ms: ${EXTERNAL_SIGNER_READ_TIMEOUT_MS:30000}
+    allow-local-fallback: ${EXTERNAL_SIGNER_ALLOW_LOCAL_FALLBACK:false}
 
 logging:
   level:
     root: INFO
     com.wallet: ${LOG_LEVEL:INFO}
-  file:
-    name: logs/wallet-app.log
+
+springdoc:
+  api-docs:
+    enabled: ${WALLET_API_DOCS_ENABLED:true}
+  swagger-ui:
+    enabled: ${WALLET_API_DOCS_ENABLED:true}

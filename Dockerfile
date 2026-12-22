@@ -1,16 +1,14 @@
-# Single-module Spring Boot app (sources under ./src)
-FROM eclipse-temurin:17-jdk-alpine AS builder
-WORKDIR /app
-COPY gradlew gradlew.bat settings.gradle build.gradle gradle.properties ./
+FROM eclipse-temurin:21-jdk AS builder
+WORKDIR /wallet
+COPY gradlew settings.gradle build.gradle gradle.properties ./
 COPY gradle ./gradle
 COPY src ./src
-RUN chmod +x gradlew && ./gradlew bootJar --no-daemon -x test
+RUN ./gradlew --no-daemon bootJar && cp build/libs/java-wallet-*.jar /tmp/wallet.jar
 
-FROM eclipse-temurin:17-jre-alpine
-WORKDIR /app
-RUN addgroup -S wallet && adduser -S wallet -G wallet
-COPY --from=builder /app/build/libs/*.jar /app/app.jar
-USER wallet
+FROM eclipse-temurin:21-jre
+WORKDIR /wallet
+COPY --from=builder /tmp/wallet.jar ./wallet.jar
+USER 10001:10001
+ENV SERVER_ADDRESS=0.0.0.0 SERVER_PORT=8080
 EXPOSE 8080
-ENV SERVER_PORT=8080
-ENTRYPOINT ["java","-XX:+UseContainerSupport","-XX:MaxRAMPercentage=75.0","-jar","/app/app.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/wallet/wallet.jar"]

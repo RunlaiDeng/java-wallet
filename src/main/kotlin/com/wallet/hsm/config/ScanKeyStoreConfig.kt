@@ -7,7 +7,7 @@ import org.consenlabs.tokencore.wallet.WalletManager
 import org.consenlabs.tokencore.wallet.model.Metadata
 import org.consenlabs.tokencore.wallet.model.Network
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Configuration
 import java.io.File
 import java.nio.file.Files
@@ -18,7 +18,7 @@ import jakarta.annotation.PostConstruct
  * Created by pie on 2019/2/15 15: 36.
  */
 @Configuration
-@EnableConfigurationProperties(KeyStoreProperties::class)
+@ConditionalOnProperty(prefix = "keystore", name = ["enabled"], havingValue = "true")
 open class ScanKeyStoreConfig:KeystoreStorage{
 
     override fun getKeystoreDir(): File {
@@ -27,10 +27,8 @@ open class ScanKeyStoreConfig:KeystoreStorage{
 
     @PostConstruct
     fun init() {
-        try {
-            Files.createDirectories(Paths.get("${keyStoreProperties.dir}/wallets"))
-        } catch (ignored: Throwable) {
-        }
+        require(keyStoreProperties.password.isNotBlank()) { "WALLET_KEYSTORE_PASSWORD is required when the keystore is enabled" }
+        Files.createDirectories(Paths.get(keyStoreProperties.dir).resolve("wallets"))
         WalletManager.storage = this
         WalletManager.scanWallets()
         val identity = Identity.getCurrentIdentity()

@@ -1,29 +1,35 @@
 package com.wallet.api.config
 
+import com.wallet.biz.config.WalletProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.web.cors.CorsConfiguration
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource
 import org.springframework.web.filter.CorsFilter
-
+import java.net.URI
 
 @Configuration
-open class CorsConfig {
-
-    private fun corsConfig(): CorsConfiguration {
-        val corsConfiguration = CorsConfiguration()
-        corsConfiguration.addAllowedOriginPattern("*")
-        corsConfiguration.addAllowedHeader("*")
-        corsConfiguration.addAllowedMethod("*")
-        corsConfiguration.maxAge = 3600L
-        corsConfiguration.allowCredentials = true
-        return corsConfiguration
-    }
-
+class CorsConfig {
     @Bean
-    open fun corsFilter(): CorsFilter {
+    fun corsFilter(properties: WalletProperties): CorsFilter {
         val source = UrlBasedCorsConfigurationSource()
-        source.registerCorsConfiguration("/**", corsConfig())
+        val origins = properties.cors.allowedOrigins.map(String::trim).filter(String::isNotBlank).distinct()
+        if (origins.isNotEmpty()) {
+            origins.forEach { origin ->
+                val uri = URI.create(origin)
+                require(uri.scheme in setOf("http", "https") && uri.host != null && uri.userInfo == null &&
+                    uri.path.isNullOrEmpty() && uri.query == null && uri.fragment == null) {
+                    "wallet.cors.allowed-origins must contain exact HTTP(S) origins without paths"
+                }
+            }
+            source.registerCorsConfiguration("/**", CorsConfiguration().apply {
+                allowedOrigins = origins
+                allowedHeaders = listOf("Access_Token", "Content-Type", "Accept")
+                allowedMethods = listOf("GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS")
+                allowCredentials = false
+                maxAge = 3600L
+            })
+        }
         return CorsFilter(source)
     }
 }
