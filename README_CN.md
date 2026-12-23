@@ -30,3 +30,7 @@ Swagger 在 [127.0.0.1:8080/swagger-ui/index.html](http://127.0.0.1:8080/swagger
 ## 多链能力发现
 
 认证后可调用 `GET /block_chain/v1/get_chain_capabilities`，查看各链已有后台路由、原生/代币扫描接入状态及逐链登记的币种列表。路由存在不代表已能生产支付、RPC 可用或完成链上验收；响应会明确标注尚未执行网络验收。详见[迁移记录](docs/MODERNIZATION.md#wallet-route-inventory-and-token-catalog)。旧的币种查询接口仍保持兼容。
+
+## 同步监控
+
+同步任务运行时，受 IP 白名单和访问令牌保护的 `GET /admin/monitoring/chain-sync` 可按阶段查看同步次数、耗时和异常。正常返回不代表区块进度推进或资金到账。详见[监控说明](docs/MODERNIZATION.md#chain-synchronization-failure-isolation)。

@@ -21,7 +21,8 @@ class DynamicTaskScheduler(
     private val synService: SynService,
     private val collectService: CollectService,
     private val sendFeeService: SendFeeService,
-    private val runtimeConfigService: RuntimeConfigService
+    private val runtimeConfigService: RuntimeConfigService,
+    private val syncMetrics: ChainSyncMetrics? = null
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val scheduler = ThreadPoolTaskScheduler()
@@ -37,10 +38,10 @@ class DynamicTaskScheduler(
             SysConfigKey.SCHEDULER_CHAIN_SYNC_MS,
             SysConfigKey.SCHEDULER_CHAIN_SYNC_ENABLED
         ) {
-            runSyncStage("Ethereum", synService::synETH)
-            runSyncStage("Omni", synService::synOMNI)
-            runSyncStage("TRON", synService::synTRX)
-            runSyncStage("address import", synService::synImportAddress)
+            runSyncStage(SyncStage.ETHEREUM, synService::synETH)
+            runSyncStage(SyncStage.OMNI, synService::synOMNI)
+            runSyncStage(SyncStage.TRON, synService::synTRX)
+            runSyncStage(SyncStage.ADDRESS_IMPORT, synService::synImportAddress)
         }
         register("sweep", SysConfigKey.SCHEDULER_SWEEP_MS, SysConfigKey.SCHEDULER_SWEEP_ENABLED) {
             collectService.collectETH(); collectService.collectOMNI(); collectService.collectTRX(); collectService.collectTRC(); collectService.collectERC()
@@ -55,15 +56,30 @@ class DynamicTaskScheduler(
         scheduler.shutdown()
     }
 
-    private fun runSyncStage(name: String, task: () -> Unit) {
+    private enum class SyncStage(val logName: String, val metricTag: String) {
+        ETHEREUM("Ethereum", "ethereum"),
+        OMNI("Omni", "omni"),
+        TRON("TRON", "tron"),
+        ADDRESS_IMPORT("address import", "address_import")
+    }
+
+    private fun runSyncStage(stage: SyncStage, task: () -> Unit) {
+        val metrics = syncMetrics
+        val sample = metrics?.start()
+        var outcome = "error"
         try {
             task()
+            outcome = "returned"
         } catch (e: InterruptedException) {
+            outcome = "interrupted"
             Thread.currentThread().interrupt()
             throw e
         } catch (e: Exception) {
             // A disabled/misconfigured or unavailable node must not skip unrelated sync stages.
-            log.error("wallet chain synchronization stage {} failed ({})", name, e.javaClass.simpleName)
+            log.error("wallet chain synchronization stage {} failed ({})", stage.logName, e.javaClass.simpleName)
+        } finally {
+            // Bound tag values to this enum and the outcome; do not attach exception or RPC details.
+            if (metrics != null && sample != null) metrics.stop(sample, stage.metricTag, outcome)
         }
     }
 

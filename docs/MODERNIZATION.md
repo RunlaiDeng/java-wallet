@@ -29,6 +29,19 @@ continuing the cycle. This does not add any chains, change the scheduler
 defaults, or make these stages concurrent. RPC timeouts remain necessary to
 bound tasks that do not return.
 
+The authenticated and IP-allowlisted `GET /admin/monitoring/chain-sync` scrape
+includes `wallet_scheduler_sync_stage_seconds_count` and
+`wallet_scheduler_sync_stage_seconds_sum` for observed stages when the job
+runs. Tags are limited to `stage` (`ethereum`, `omni`, `tron`,
+`address_import`) and `outcome` (`returned`, `error`, `interrupted`).
+For example, alert on
+`sum by (stage) (increase(wallet_scheduler_sync_stage_seconds_count{outcome="error"}[5m])) > 0`.
+Absence of the series is not a healthy run: the job may be disabled or the
+stage may not yet have returned. A normal return is not proof of forward block
+progress, transaction settlement, or overall wallet health. These metrics are
+in-process, reset on restart, and expose no exception text or RPC data. They
+are not present in the general Actuator scrape.
+
 ### Watch-only address import acknowledgment
 
 The optional sync worker retires a pending watch-only import only when its

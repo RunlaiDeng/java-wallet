@@ -1,5 +1,6 @@
 package com.wallet.api.config.interceptor
 
+import com.wallet.api.controller.ChainSyncMonitoringController
 import com.wallet.api.controller.DepositDeliveryController
 import com.wallet.biz.config.WalletProperties
 import com.wallet.biz.domain.PageEntity
@@ -25,16 +26,19 @@ open class RequestInterceptor : HandlerInterceptor {
 
         val isDepositV2 = handler is HandlerMethod &&
             DepositDeliveryController::class.java.isAssignableFrom(handler.beanType)
+        // Machine-readable endpoints need HTTP denial status instead of a legacy JSON envelope.
+        val usesHttpDenial = isDepositV2 || (handler is HandlerMethod &&
+            ChainSyncMonitoringController::class.java.isAssignableFrom(handler.beanType))
         // Trust the servlet container's remote address, not arbitrary forwarding headers.
         val ip = request.remoteAddr
         val find = PageEntity(White())
         find.entity.ip = ip
         val list = whiteService.findByEntity(find).toList()
-        if (isDepositV2 && list.isEmpty()) return refuseWithoutBody(response, HttpServletResponse.SC_FORBIDDEN)
+        if (usesHttpDenial && list.isEmpty()) return refuseWithoutBody(response, HttpServletResponse.SC_FORBIDDEN)
         if (list.isEmpty()) throw BizException(ErrorCode.NOT_IN_WHITE_LIST)
         val token = request.getHeader("access_token")?.takeIf(String::isNotBlank)
         val u = token?.let(userService::getByToken)
-        if (isDepositV2 && u == null) return refuseWithoutBody(response, HttpServletResponse.SC_UNAUTHORIZED)
+        if (usesHttpDenial && u == null) return refuseWithoutBody(response, HttpServletResponse.SC_UNAUTHORIZED)
         if (u == null) throw BizException(-100, if (token == null) "access_token为空 权限不足" else "access_token无效 权限不足")
         val reader = walletProperties.depositDelivery
         // The dedicated reader cannot inherit legacy operator access to withdrawal,

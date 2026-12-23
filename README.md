@@ -49,4 +49,8 @@ The authenticated `GET /block_chain/v1/get_chain_capabilities` inventory
 lists declared backend routes and the per-chain token catalog separately.
 It performs no network or production readiness check; see
 [route inventory](docs/MODERNIZATION.md#wallet-route-inventory-and-token-catalog).
+The authenticated `GET /admin/monitoring/chain-sync` endpoint includes
+[chain-sync stage timing and error counts](docs/MODERNIZATION.md#chain-synchronization-failure-isolation)
+when synchronization is active. A metric is not a settlement check.
+
 The original REST routes, entity names and public data envelope are retained. Unsafe legacy defaults, including open CORS, seeded credentials and background processing on startup, are intentionally not retained. See [migration notes](docs/MODERNIZATION.md) for verification limits. The project is available under [MIT](LICENSE).
