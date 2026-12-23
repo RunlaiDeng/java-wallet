@@ -434,7 +434,9 @@ Bitcoin-family scanning is `IMPLEMENTED_NOT_SCHEDULED`; the current
 Omni stage refers to tokens, not native Bitcoin scanning. ETH and TRON
 scanner entries explicitly describe stages, not active jobs or confirmed
 deposits. New SDK identifiers such as SOLANA, SUI and NEAR are distinct
-from enabled wallet routes. No RPC endpoint, credential, wallet address,
+from enabled wallet routes. This isolated branch declares only a
+[default-disabled Solana nonproduction native observation](SOLANA_NATIVE_OBSERVATION_RESEARCH.md),
+separate from the old generic balance route and all wallet operations. No RPC endpoint, credential, wallet address,
 or actual transfer is accessed by this inventory. It is not a network
 health endpoint.
 

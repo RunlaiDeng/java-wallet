@@ -49,6 +49,12 @@ wallet:
   bitcoin:
     # Explicit, wallet-scoped RPC for Bitcoin Core descriptor imports only.
     descriptor-rpc-url: ${WALLET_BITCOIN_DESCRIPTOR_RPC_URL:}
+  solana-observation:
+    # Disabled; only explicit official public testing URLs or a literal local validator/fixture.
+    enabled: ${WALLET_SOLANA_OBSERVATION_ENABLED:false}
+    cluster: ${WALLET_SOLANA_OBSERVATION_CLUSTER:}
+    rpc-url: ${WALLET_SOLANA_OBSERVATION_RPC_URL:}
+    expected-genesis-hash: ${WALLET_SOLANA_OBSERVATION_GENESIS_HASH:}
   deposit-delivery:
     # Positive existing operator ID opts into explicit ACK instead of legacy push/poll.
     consumer-id: ${WALLET_DEPOSIT_CONSUMER_ID:0}

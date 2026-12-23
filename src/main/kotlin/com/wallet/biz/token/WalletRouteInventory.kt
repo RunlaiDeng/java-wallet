@@ -2,6 +2,7 @@ package com.wallet.biz.token
 
 import com.wallet.biz.config.WalletAddressPolicy
 import com.wallet.biz.config.WalletProperties
+import com.wallet.biz.observation.SolanaNativeObservation
 import org.consenlabs.tokencore.wallet.model.ChainType
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Service
 class WalletRouteInventory(
     private val catalog: TokenCatalogService,
     private val wallet: WalletProperties,
+    private val solanaObservation: SolanaNativeObservation,
     @Value("\${wallet.scheduler.enabled:false}") private val schedulerStartupSwitchOn: Boolean
 ) {
     fun snapshot(): CapabilitySnapshot {
@@ -25,6 +27,9 @@ class WalletRouteInventory(
                 chainBalanceRoute = queryRoute,
                 chainTransactionHashRoute = queryRoute,
                 chainFeeRecommendationRoute = queryRoute,
+                // This dedicated nonproduction route does not change the legacy balance API.
+                solanaNativeBalanceObservation = if (chain == ChainType.SOLANA) solanaObservation.capability()
+                    else SolanaNativeObservation.Capability.NOT_APPLICABLE,
                 nativeWithdrawalRoute = chain in nativeWithdrawalRoutes,
                 // This is an inventory of the backend implementation, not an
                 // SDK feature flag. A future SDK pin alone cannot enable it.
@@ -78,6 +83,7 @@ class WalletRouteInventory(
         val chainBalanceRoute: Boolean,
         val chainTransactionHashRoute: Boolean,
         val chainFeeRecommendationRoute: Boolean,
+        val solanaNativeBalanceObservation: SolanaNativeObservation.Capability,
         val nativeWithdrawalRoute: Boolean,
         val bchNativePaymentAdapter: BchNativePaymentAdapter,
         val tokenWithdrawalRoute: TokenWithdrawalRoute,

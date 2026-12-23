@@ -8,7 +8,7 @@ of its four module JAR/POM pairs are pinned before loading; only the core
 module is linked into the wallet. The optional Bitcoin, TON and Cardano
 modules are verified but not loaded. This RC27 consumer branch is distinct
 from the existing RC26 master until independently accepted. Solana HD and ATA fixtures verify the SDK
-on the wallet classpath only; **Solana is not enabled in wallet endpoints**.
+on the wallet classpath only. The isolated [Solana native observation research route](SOLANA_NATIVE_OBSERVATION_RESEARCH.md) is distinct, read-only, nonproduction and disabled by default; Solana wallet/deposit/payment endpoints remain unsupported.
 The build uses no JitPack. Nothing in the deposit protocol signs,
 broadcasts, or changes the status of a blockchain transaction.
 

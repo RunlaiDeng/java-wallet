@@ -58,12 +58,18 @@ curl --noproxy '*' -fsS "${other[@]}" "$inventory" | jq -e '
   (.data.chains | map(select(.chain == "BITCOINSV")) | .[0] |
       .bchNativePaymentAdapter == "NOT_APPLICABLE") and
   (.data.chains | map(select(.chain == "SOLANA")) | .[0] |
-      .catalogSymbols == ["SOLX"] and .addressCreationRoute == false and .nativeWithdrawalRoute == false) and
+      .catalogSymbols == ["SOLX"] and .addressCreationRoute == false and .nativeWithdrawalRoute == false and
+      .chainBalanceRoute == false and .chainTransactionHashRoute == false and .nativeDepositScan == "NONE" and
+      .solanaNativeBalanceObservation == "NONPRODUCTION_DISABLED") and
   (.data.chains | map(select(.chain == "FUTURE_FIXTURE")) | .[0] |
       .catalogSymbols == ["COMMON"] and .nativeDepositScan == "NONE")'
 curl --noproxy '*' -fsS "${other[@]}" "$legacy" | jq -e '.code == 200 and (.data.symbol | index("ORPHAN")) != null'
 [[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$inventory")" = 403 ]]
-echo 'MySQL 8.4: authenticated backend route inventory preserves exact catalog pairs and distinguishes undeclared routes.'
+# The dedicated research endpoint must remain disabled in the actual packaged default app.
+sol_read="$base/block_chain/v1/get_solana_native_balance?address=11111111111111111111111111111111"
+curl --noproxy '*' -fsS "${other[@]}" "$sol_read" | jq -e '.code==509 and .data==""'
+[[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$sol_read")" = 403 ]]
+echo 'MySQL 8.4: authenticated backend route inventory preserves exact catalog pairs, and Solana nonproduction observation is disabled by default.'
 # Case-insensitive MySQL SQL equality must not define bearer/login identity.
 # All values below are disposable synthetic operator fixtures, not live accounts.
 profile="$base/admin/get_user"

@@ -104,6 +104,11 @@ class WebApiApplicationTest {
         assertThat(ltc["chainBalanceRoute"].asBoolean()).isFalse()
         val sol = chain(inventory, "SOLANA")
         assertThat(sol["addressCreationRoute"].asBoolean()).isFalse()
+        assertThat(sol["solanaNativeBalanceObservation"].asString()).isEqualTo("NONPRODUCTION_DISABLED")
+        assertThat(sol["chainBalanceRoute"].asBoolean()).isFalse()
+        val disabled = get("/block_chain/v1/get_solana_native_balance?address=11111111111111111111111111111111", TOKEN)
+        assertThat(disabled.body()).contains("\"code\":509")
+        assertThat(disabled.headers().firstValue("cache-control")).hasValue("no-store")
         assertThat(sol["nativeWithdrawalRoute"].asBoolean()).isFalse()
         assertThat(sol["nativeDepositScan"].asString()).isEqualTo("NONE")
     }
