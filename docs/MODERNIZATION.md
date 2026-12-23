@@ -299,6 +299,12 @@ from enabled wallet routes. No RPC endpoint, credential, wallet address,
 or actual transfer is accessed by this inventory. It is not a network
 health endpoint.
 
+For BITCOINCASH, `bchNativePaymentAdapter` explicitly reports
+`LEGACY_NODE_SIGNING_TYPED_ADAPTER_NOT_INTEGRATED`; the declared legacy
+withdrawal route is not the native typed Core 3.0 component. Other chains
+return `NOT_APPLICABLE`. See the [BCH migration checklist](BCH_3_0_MIGRATION.md).
+The RC26 pin and every runtime route/enablement switch remain unchanged.
+
 Existing `GET /block_chain/v1/get_support_token` retains its independent
 `chain` and `symbol` lists. Both dimensions now come from one read of the
 catalog; clients needing exact pairs or route availability should use

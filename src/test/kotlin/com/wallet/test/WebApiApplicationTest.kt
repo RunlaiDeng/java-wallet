@@ -109,6 +109,27 @@ class WebApiApplicationTest {
     }
 
     @Test
+    fun `BCH declares the legacy node route without implying typed BCH or token integration`() {
+        authenticateFixture()
+        jdbc.update("INSERT INTO token (chain_type,token_symbol) VALUES ('BITCOINCASH','BCH_CATALOG_FIXTURE')")
+        val inventory = data(get(CAPABILITIES, TOKEN))
+        assertThat(inventory["liveVerification"].asString()).isEqualTo("NOT_PERFORMED")
+        assertThat(inventory["withdrawalGlobalSwitchOn"].asBoolean()).isFalse()
+        val bch = chain(inventory, "BITCOINCASH")
+        assertThat(bch["addressCreationRoute"].asBoolean()).isTrue()
+        assertThat(bch["nativeWithdrawalRoute"].asBoolean()).isTrue()
+        assertThat(bch["nativeDepositScan"].asString()).isEqualTo("IMPLEMENTED_NOT_SCHEDULED")
+        assertThat(bch["watchOnlyImport"].asString()).isEqualTo("LEGACY_RPC")
+        assertThat(bch["tokenWithdrawalRoute"].asString()).isEqualTo("NONE")
+        assertThat(bch["catalogSymbols"].toList().map { it.asString() }).containsExactly("BCH_CATALOG_FIXTURE")
+        assertThat(bch.path("bchNativePaymentAdapter").asString())
+            .isEqualTo("LEGACY_NODE_SIGNING_TYPED_ADAPTER_NOT_INTEGRATED")
+        for (other in listOf("BITCOIN", "BITCOINSV", "SOLANA")) {
+            assertThat(chain(inventory, other).path("bchNativePaymentAdapter").asString()).isEqualTo("NOT_APPLICABLE")
+        }
+    }
+
+    @Test
     fun `registered token symbols stay paired with their chain without implying its backend routes exist`() {
         authenticateFixture()
         listOf("ETHEREUM" to "ETHX", "ETHEREUM" to "COMMON", "ETHEREUM" to "COMMON",
@@ -149,6 +170,8 @@ class WebApiApplicationTest {
             assertThat(inventory["withdrawalGlobalSwitchOn"].asBoolean()).isTrue()
             assertThat(chain(inventory, "BITCOIN")["descriptorImportSelected"].asBoolean()).isTrue()
             assertThat(chain(inventory, "LITECOIN")["descriptorImportSelected"].asBoolean()).isFalse()
+            assertThat(chain(inventory, "BITCOINCASH")["bchNativePaymentAdapter"].asString())
+                .isEqualTo("LEGACY_NODE_SIGNING_TYPED_ADAPTER_NOT_INTEGRATED")
             assertThat(response.body()).doesNotContain("localhost:1", "fixture-only")
         } finally {
             walletProperties.bitcoin.descriptorRpcUrl = previousUrl

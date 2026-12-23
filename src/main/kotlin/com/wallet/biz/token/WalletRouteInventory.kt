@@ -26,6 +26,11 @@ class WalletRouteInventory(
                 chainTransactionHashRoute = queryRoute,
                 chainFeeRecommendationRoute = queryRoute,
                 nativeWithdrawalRoute = chain in nativeWithdrawalRoutes,
+                // This is an inventory of the backend implementation, not an
+                // SDK feature flag. A future SDK pin alone cannot enable it.
+                bchNativePaymentAdapter = if (chain == ChainType.BITCOINCASH)
+                    BchNativePaymentAdapter.LEGACY_NODE_SIGNING_TYPED_ADAPTER_NOT_INTEGRATED
+                else BchNativePaymentAdapter.NOT_APPLICABLE,
                 tokenWithdrawalRoute = when (chain) {
                     ChainType.BITCOIN -> TokenWithdrawalRoute.OMNI_ROUTE_DECLARED
                     ChainType.ETHEREUM -> TokenWithdrawalRoute.ERC20_ROUTE_DECLARED
@@ -74,6 +79,7 @@ class WalletRouteInventory(
         val chainTransactionHashRoute: Boolean,
         val chainFeeRecommendationRoute: Boolean,
         val nativeWithdrawalRoute: Boolean,
+        val bchNativePaymentAdapter: BchNativePaymentAdapter,
         val tokenWithdrawalRoute: TokenWithdrawalRoute,
         val nativeDepositScan: NativeDepositScan,
         val tokenDepositScan: TokenDepositScan,
@@ -81,6 +87,7 @@ class WalletRouteInventory(
         val descriptorImportSelected: Boolean
     )
 
+    enum class BchNativePaymentAdapter { LEGACY_NODE_SIGNING_TYPED_ADAPTER_NOT_INTEGRATED, NOT_APPLICABLE }
     enum class NativeDepositScan { SCHEDULER_STAGE_DECLARED, IMPLEMENTED_NOT_SCHEDULED, NONE }
     enum class TokenDepositScan { OMNI_STAGE_DECLARED, ERC20_STAGE_DECLARED, TRC20_STAGE_DECLARED, NONE }
     enum class TokenWithdrawalRoute { OMNI_ROUTE_DECLARED, ERC20_ROUTE_DECLARED, TRC20_ROUTE_DECLARED, NONE }
