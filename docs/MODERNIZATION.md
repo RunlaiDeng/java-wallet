@@ -35,8 +35,20 @@ The optional sync worker retires a pending watch-only import only when its
 configured UTXO endpoint returns a matching legacy JSON-RPC reply with an
 explicit null result and no RPC error. A missing chain or address, an
 unsupported chain, a missed or malformed response, or a node rejection leaves
-the row pending. This check is specific to [legacy `importaddress`](https://bitcoincore.org/en/doc/26.0.0/rpc/wallet/importaddress/);
-it neither adds descriptor-wallet support nor rescans historic blocks.
+the row pending. The default path keeps [legacy `importaddress`](https://bitcoincore.org/en/doc/26.0.0/rpc/wallet/importaddress/)
+for existing nodes and forks. For newer Bitcoin Core only, set
+`WALLET_BITCOIN_DESCRIPTOR_RPC_URL` to the operator-controlled, wallet-scoped
+`http(s)://host:port/wallet/<wallet-name>` endpoint of a dedicated descriptor
+wallet created with private keys disabled. The service verifies the wallet,
+then uses [`getdescriptorinfo`](https://bitcoincore.org/en/doc/32.0.0/rpc/util/getdescriptorinfo/)
+and [`importdescriptors`](https://bitcoincore.org/en/doc/32.0.0/rpc/wallet/importdescriptors/)
+for a single public `addr()` descriptor with `timestamp:"now"`. It retries
+an unacknowledged row and never falls back to a different endpoint. This
+does not request a historical backfill, import keys, or change balance,
+payment, or deposit-finality behavior. Keep node RPC credentials secret,
+verify node network and endpoint, and review Bitcoin Core's backup and
+recent-rescan guidance before enabling it. No configuration is needed
+for existing legacy and non-Bitcoin endpoints.
 
 ### Ethereum transaction details: observed execution fee
 
@@ -175,3 +187,14 @@ hash-only list, missing list, duplicate or conflicting transaction cannot
 silently advance scanning. A valid explicit empty list remains acceptable.
 This validates configured provider data shape and identity, not an independent
 transaction-root calculation, canonical-chain attestation or finality.
+
+### Native Bitcoin-family scan checkpoint
+
+The Bitcoin, Bitcoin Cash, Bitcoin SV, Litecoin, Dash and Dogecoin native
+scan paths share one checkpoint rule. They still recheck the configured
+recent-block window, but only newly processed heights above the saved
+checkpoint are persisted. A lagging node or failing historical replay
+cannot lower that checkpoint, and a young chain never requests a negative
+height or reprocesses genesis. This does not perform reorg reconciliation,
+change transaction confirmation rules, synchronize concurrent scanners, or
+enable native UTXO scanning in the default scheduler.

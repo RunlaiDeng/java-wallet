@@ -220,22 +220,28 @@ class SynServiceImpl : SynService {
 
         val nodeHeight = rpc.blockCount.toLong()
 
-        val scanBackNum = cacheService.getSysConfig(SysConfigKey.BTC_SCAN_BACK).toLongOrNull() ?: 6L
+        if (dbHeight < 0L || nodeHeight < dbHeight) {
+            throw BizException(ErrorCode.API_NETWORK_BUSY.code,
+                "UTXO node is behind the saved height or the checkpoint is invalid; retry without rewinding")
+        }
+        val scanBackNum = (cacheService.getSysConfig(SysConfigKey.BTC_SCAN_BACK).toLongOrNull() ?: 6L)
+            .coerceAtLeast(0L)
+        val startScanHeight = minOf(dbHeight, (nodeHeight - scanBackNum).coerceAtLeast(0L))
 
-        val startScanHeight: Long
-        startScanHeight = if (nodeHeight - dbHeight < scanBackNum)
-            nodeHeight - scanBackNum
-        else dbHeight
+        fun saveForwardProgress(height: Long) {
+            // Recheck recent observations without lowering the durable forward cursor.
+            if (height <= walletHeight.height) return
+            walletHeight.height = height
+            walletBlockHeightService.save(walletHeight)
+        }
         if (startScanHeight < nodeHeight)
             for (scanHeight in (startScanHeight + 1)..nodeHeight) {
 
 
                 val map = walletAddressService.findByType(chainType)
                     .map { it.address to it }.toMap()
-                walletHeight.height = scanHeight
                 if (map.isEmpty()) {
-
-                    walletBlockHeightService.save(walletHeight)
+                    saveForwardProgress(scanHeight)
                     continue
                 }
 
@@ -297,7 +303,7 @@ class SynServiceImpl : SynService {
                         }
                     }
                 }
-                walletBlockHeightService.save(walletHeight)
+                saveForwardProgress(scanHeight)
             }
     }
 
@@ -480,27 +486,38 @@ class SynServiceImpl : SynService {
     override fun synImportAddress() {
         val list = walletWaitImportService.findAll()
         if (list.isEmpty()) return
+        val descriptorUrl = walletProperties.bitcoin.descriptorRpcUrl.trim()
+        val (descriptors, legacy) = list.partition {
+            descriptorUrl.isNotEmpty() && it.chainType == ChainType.BITCOIN
+        }
         val executor = Executors.newFixedThreadPool(10)
         try {
-            list.forEach { row ->
-                executor.execute {
-                    try {
-                        val id = checkNotNull(row.id)
-                        val chain = checkNotNull(row.chainType)
-                        val address = checkNotNull(row.address)
-                        check(chain.isNotBlank() && address.isNotBlank())
-                        UtxoWatchOnlyImport.requireAcknowledged(rpcClient.bitcoinStyleRpc(chain), address)
-                        walletWaitImportService.deleteById(id)
-                    } catch (e: Exception) {
-                        // Keep the pending row, but never log RPC bodies, auth, or the address.
-                        logger.warn("Watch-only address import still pending for row {} ({})",
-                            row.id, e.javaClass.simpleName)
-                    }
-                }
+            legacy.forEach { row -> executor.execute { importWatchOnlyAddress(row, null) } }
+            if (descriptors.isNotEmpty()) {
+                // A descriptor wallet permits only one rescan at a time.
+                executor.execute { descriptors.forEach { row -> importWatchOnlyAddress(row, descriptorUrl) } }
             }
         } finally {
             executor.shutdown()
             executor.awaitTermination(5, java.util.concurrent.TimeUnit.MINUTES)
+        }
+    }
+
+    private fun importWatchOnlyAddress(row: WaitImport, descriptorUrl: String?) {
+        try {
+            val id = checkNotNull(row.id)
+            val chain = checkNotNull(row.chainType)
+            val address = checkNotNull(row.address)
+            check(chain.isNotBlank() && address.isNotBlank())
+            if (descriptorUrl == null) {
+                UtxoWatchOnlyImport.requireAcknowledged(rpcClient.bitcoinStyleRpc(chain), address)
+            } else {
+                UtxoWatchOnlyImport.requireDescriptorAcknowledged(descriptorUrl, address)
+            }
+            walletWaitImportService.deleteById(id)
+        } catch (e: Exception) {
+            // Keep the pending row, but never log RPC bodies, auth, or the address.
+            logger.warn("Watch-only address import still pending for row {} ({})", row.id, e.javaClass.simpleName)
         }
     }
 

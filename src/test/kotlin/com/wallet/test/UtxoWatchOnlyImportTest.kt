@@ -2,6 +2,7 @@ package com.wallet.test
 
 import com.sun.net.httpserver.HttpServer
 import com.wallet.biz.cache.CacheService
+import com.wallet.biz.config.WalletProperties
 import com.wallet.biz.dict.SysConfigKey
 import com.wallet.biz.handler.service.impl.SynServiceImpl
 import com.wallet.biz.rpc.RpcClient
@@ -84,6 +85,7 @@ class UtxoWatchOnlyImportTest {
         val calls = CopyOnWriteArrayList<Pair<String, String>>()
         val acknowledged = CopyOnWriteArrayList<Long>()
         private val service = SynServiceImpl().apply {
+            walletProperties = WalletProperties()
             rpcClient = RpcClient().apply {
                 cacheService = mock(CacheService::class.java) {
                     check(it.method.name == "getSysConfig")

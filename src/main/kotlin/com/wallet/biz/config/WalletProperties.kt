@@ -9,8 +9,11 @@ data class WalletProperties(
     var tokencore: TokencoreProps = TokencoreProps(),
     var cors: CorsProps = CorsProps(),
     var operations: OperationsProps = OperationsProps(),
-    var depositDelivery: DepositDeliveryProps = DepositDeliveryProps()
+    var depositDelivery: DepositDeliveryProps = DepositDeliveryProps(),
+    var bitcoin: BitcoinProps = BitcoinProps()
 ) {
+    data class BitcoinProps(var descriptorRpcUrl: String = "")
+
     data class DepositDeliveryProps(var consumerId: Long = 0) {
         val explicitAckEnabled: Boolean get() = consumerId > 0
     }

@@ -24,4 +24,5 @@ Swagger 在 [127.0.0.1:8080/swagger-ui/index.html](http://127.0.0.1:8080/swagger
 - 现网升级先分别备份数据库和 keystore，在副本演练。老库如缺 `wallet_chain_config.signing_backend`，核对后执行一次 `db/002_wallet_chain_signing_backend.sql`；不要重放旧导出文件。
 - 保留 `access_token` 与现有响应结构，IP 判断不再直接读取请求头。旧示例密码、访问令牌和 RPC 密钥都应轮换。新运营密钥的创建方式见英文文档。
 - keystore、后台任务、提现与私钥导出各自显式启用；不要为签名打开导出。Compose 是本地模式，不用于接入真实资金。
-- 本次未把 tokencore 开发版绑定到应用；链适配与实网/安全审计状态见 [迁移记录](docs/MODERNIZATION.md)。
+- 当前开发版已绑定经 SHA-256 校验的 TokenCore 候选制品；不代表正式版或新增链已在钱包后端启用。链适配与实网/安全审计状态见[迁移记录](docs/MODERNIZATION.md)。
+- 使用新版 Bitcoin Core 的独立无私钥观察钱包，可按[迁移记录](docs/MODERNIZATION.md#watch-only-address-import-acknowledgment)显式设置 `WALLET_BITCOIN_DESCRIPTOR_RPC_URL`。不设置时保留原有节点兼容方式；此项不启用支付、不改变充值确认。
