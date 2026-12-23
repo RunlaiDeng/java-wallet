@@ -21,6 +21,7 @@ import com.wallet.biz.rpc.RpcClient
 import com.wallet.biz.service.*
 import com.wallet.biz.utils.EvmWithdrawalBudget
 import com.wallet.biz.utils.ETHUtils
+import com.wallet.biz.utils.ForkWithdrawalPlan
 import com.wallet.biz.utils.OMNIUtils
 import com.wallet.biz.utils.TronSpendUnits
 import com.wallet.biz.xservice.WalletXService
@@ -458,32 +459,31 @@ open class WalletXServiceImpl : WalletXService, LogService() {
     ): String {
         log("开始${chainType}转币 转出地址:${sendPo.from} 转入地址:${sendPo.to} 数量:${sendPo.amount}")
         log("获得${chainType} RPC")
-        val sendAddr = sendPo.from!!
-        log("开始${chainType}转币 获取转出地址${sendAddr}的utxo")
-        var utxos = getUtxos(chainType, sendAddr)
-        var balance = BigDecimal.ZERO
-        utxos.forEach {
-            balance += it.amount.toBigDecimal().divide(BigDecimal.TEN.pow(8))
-        }
-        log("${chainType} 转出地址${sendAddr}的余额为${balance}")
-        if (utxos.isEmpty()) throw BizException(ErrorCode.UTXO_NOT_FOUND)
+        val sendAddr = requireNotNull(sendPo.from)
+        val recipient = requireNotNull(sendPo.to)
+        val amount = ForkWithdrawalPlan.amount(sendPo.amount)
         val satPerByte = sendPo.gas?.toLong() ?: rpcClient.getSatPerByte(chainType)
-        log("开始${chainType}转币 设置satPerByte${satPerByte}")
-        val fee = omniUtils.calculateFee(utxos.size, 2, satPerByte)
-        val totalAmount = sendPo.amount!!.multiply(BigDecimal.TEN.pow(8)).toLong() + fee
-        utxos = checkAmount(utxos, totalAmount)
-        log("正在签名中")
-        val privateKey = hsmRequest.exportWallet(sendPo.fromWalletCode!!, KeyType.PRIVATE)
+        val utxos = getUtxos(chainType, sendAddr)
+        if (utxos.isEmpty()) throw BizException(ErrorCode.UTXO_NOT_FOUND)
+        val sameAddress = recipient == sendAddr
+        val plan = ForkWithdrawalPlan.select(utxos, amount, satPerByte, sameAddress)
+        val outputs = buildList {
+            val payment = if (sameAddress) Math.addExact(amount, plan.change) else amount
+            add(BitcoindRpcClient.BasicTxOutput(recipient, BigDecimal.valueOf(payment, ForkWithdrawalPlan.SCALE)))
+            if (!sameAddress && plan.change > 0L) {
+                add(BitcoindRpcClient.BasicTxOutput(sendAddr, BigDecimal.valueOf(plan.change, ForkWithdrawalPlan.SCALE)))
+            }
+        }
         val txid = try {
-            log("${chainType} 推送已签名交易到节点")
-            val inputs = utxos.map {
+            val inputs = plan.inputs.map {
                 BitcoindRpcClient.BasicTxInput(it.txHash, it.vout, it.address)
             }
-            val outputs = listOf(BitcoindRpcClient.BasicTxOutput(sendPo.to, sendPo.amount!!))
             val unsignedTx = rpc.createRawTransaction(inputs, outputs)
+            val privateKey = hsmRequest.exportWallet(sendPo.fromWalletCode!!, KeyType.PRIVATE)
             val eckey = ECKey.fromPrivate(NumericUtil.hexToBigInteger(privateKey))
             val wifiKey = eckey.getPrivateKeyAsWiF(BitcoinCashMainNetParams.get())
             val signedTx = rpc.signRawTransaction(unsignedTx, null, listOf(wifiKey))
+            log("${chainType} 推送已签名交易到节点; configured fee=${plan.fee}")
             rpc.sendRawTransaction(signedTx)
         } catch (e: Exception) {
             log("${chainType}转币失败，失败原因:${e.message}")
@@ -754,7 +754,9 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                 val utxo = BitcoinTransaction.UTXO(
                     it.txid(),
                     it.vout(),
-                    it.amount().multiply(BigDecimal.TEN.pow(8)).toLong(),
+                    if (chainType == ChainType.BITCOINCASH || chainType == ChainType.BITCOINSV)
+                        ForkWithdrawalPlan.inputAmount(it.amount())
+                    else it.amount().multiply(BigDecimal.TEN.pow(8)).toLong(),
                     it.address(),
                     it.scriptPubKey(),
                     "0/0"

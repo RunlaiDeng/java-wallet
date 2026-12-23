@@ -206,3 +206,19 @@ observations require a successful constant call and one canonical 32-byte
 ABI word. This is an amount boundary only, not a change to the legacy
 private-key export/signing interface, transaction intent validation,
 broadcast receipts, or crash-safe coordination.
+
+## Legacy BCH/BSV withdrawal fee and change
+
+Native BCH and BSV withdrawals require amounts exactly representable in the
+smallest unit and a positive fee rate. Fees are estimated from the selected
+inputs and actual output count. Ordinary change goes back to the authorized
+source address rather than into the implicit transaction fee. An exact match
+needs no change output; positive change below the wallet's 546-unit minimum
+triggers further input selection or an explicit refusal, never an implicit fee
+increase. The unsigned transaction draft must exist before the legacy signer
+is asked for material.
+
+This only corrects native amount and change construction. It does not add
+CashTokens, a new signing backend, UTXO reservation, canonical confirmation,
+or InnoDB-backed broadcast recovery for BCH/BSV. Do not use a returned
+transaction ID as payment finality.
