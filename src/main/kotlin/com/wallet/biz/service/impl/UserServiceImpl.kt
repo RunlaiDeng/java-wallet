@@ -19,13 +19,20 @@ class UserServiceImpl: UserService {
     }
 
     override fun getByName(name: String): User? {
-        val pre= QUser.user.name.eq(name)
-        return userRepository.findAll(pre).firstOrNull()
+        if (name.isBlank() || name.length > 255) return null
+        val pre = QUser.user.name.eq(name)
+        // SQL collations can fold case, accents and trailing spaces. Login
+        // identity must use the exact stored string and be unambiguous.
+        return userRepository.findAll(pre).filter { it.name == name }.singleOrNull()
     }
 
     override fun getByToken(token: String): User? {
-        val pre= QUser.user.accessToken.eq(token)
-        return userRepository.findAll(pre).firstOrNull()
+        // A comma is also ambiguous after HTTP intermediaries coalesce fields.
+        if (token.length !in 1..255 || token.any { it.isWhitespace() || it.isISOControl() || it == ',' }) return null
+        val pre = QUser.user.accessToken.eq(token)
+        // The database lookup supplies candidates, not authentication. Exact
+        // duplicate bearer tokens must not pick an arbitrary operator/role.
+        return userRepository.findAll(pre).filter { it.accessToken == token }.singleOrNull()
     }
 
     @Autowired lateinit var userRepository: UserRepository

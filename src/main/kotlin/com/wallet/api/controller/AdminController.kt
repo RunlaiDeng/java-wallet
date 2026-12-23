@@ -331,9 +331,10 @@ class AdminController {
     }
     @GetMapping("get_user")
     @Operation(summary = "获取用户")
-    fun getUser(): TokenResponse<User> {
+    fun getUser(response: HttpServletResponse): TokenResponse<AdminOperatorProfile> {
+        response.setHeader("Cache-Control", "no-store")
         val user = request.getAttribute("user") as User
-        return TokenResponse(user)
+        return TokenResponse(AdminOperatorProfile(user.id, user.name, user.createdAt, user.updatedAt))
     }
 
     @GetMapping("get_addr_list")
@@ -401,7 +402,8 @@ class AdminController {
 
     @PostMapping("login")
     @Operation(summary = "登陆")
-    fun login(name: String, password: String): TokenResponse<Any> {
+    fun login(name: String, password: String, response: HttpServletResponse): TokenResponse<Any> {
+        response.setHeader("Cache-Control", "no-store")
         val token = adminXService.login(name, password)
         return TokenResponse(token)
     }

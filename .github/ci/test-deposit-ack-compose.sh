@@ -64,6 +64,53 @@ curl --noproxy '*' -fsS "${other[@]}" "$inventory" | jq -e '
 curl --noproxy '*' -fsS "${other[@]}" "$legacy" | jq -e '.code == 200 and (.data.symbol | index("ORPHAN")) != null'
 [[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$inventory")" = 403 ]]
 echo 'MySQL 8.4: authenticated backend route inventory preserves exact catalog pairs and distinguishes undeclared routes.'
+# Case-insensitive MySQL SQL equality must not define bearer/login identity.
+# All values below are disposable synthetic operator fixtures, not live accounts.
+profile="$base/admin/get_user"
+curl --noproxy '*' -fsS "${other[@]}" "$profile" | jq -e '
+  .code == 200 and .data.id == 18 and
+  (.data | (has("password") or has("salt") or has("accessToken")) | not)'
+folded_count=$("${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -N -s' <<SQL
+SELECT COUNT(*) FROM user WHERE access_token='ISOLATED-FIXTURE-OTHER';
+SQL
+)
+[[ "$folded_count" = 1 ]]
+curl --noproxy '*' -fsS -H 'access_token: ISOLATED-FIXTURE-OTHER' "$profile" | jq -e '.code != 200'
+[[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' -H 'access_token: ISOLATED-FIXTURE-READER' "$base/wallet/v2/deposits")" = 401 ]]
+# Official Commons Codec 1.16.0 empty-prefix verifier of the synthetic test password.
+legacy_fixture='fixtures$olFhS0MgF/ausP6uw1uLD/'
+"${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' <<SQL
+INSERT INTO user (id,name,password,salt,access_token) VALUES
+ (91,'FixtureLogin','$legacy_fixture','fixtures','ISOLATED-FIXTURE-OTHER'),
+ (92,'fixturelogin','$legacy_fixture','fixtures','fixture-login-lower-token');
+SQL
+curl --noproxy '*' -fsS -H 'access_token: ISOLATED-FIXTURE-OTHER' "$profile" | jq -e '.code == 200 and .data.id == 91'
+curl --noproxy '*' -fsS "${other[@]}" "$profile" | jq -e '.code == 200 and .data.id == 18'
+curl --noproxy '*' -fsS "${other[@]}" -H 'access_token: ISOLATED-FIXTURE-OTHER' "$profile" | jq -e '.code != 200'
+fixture_login() {
+  curl --noproxy '*' -fsS -X POST --data-urlencode "name=$1" --data-urlencode 'password=synthetic test password' "$base/admin/login"
+}
+fixture_login FixtureLogin | jq -e '.code == 200 and .data == "ISOLATED-FIXTURE-OTHER"'
+fixture_login fixturelogin | jq -e '.code == 200 and .data == "fixture-login-lower-token"'
+fixture_login FIXTURELOGIN | jq -e '.code != 200'
+migrated_count=$("${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -N -s' <<SQL
+SELECT COUNT(*) FROM user WHERE id IN (91,92) AND salt IS NULL AND LEFT(password,LENGTH('{pbkdf2@SpringSecurity_v5_8}'))='{pbkdf2@SpringSecurity_v5_8}';
+INSERT INTO user (id,name,password,salt,access_token) VALUES (93,'FixtureLogin','$legacy_fixture','fixtures','fixture-duplicate-name-token');
+SQL
+)
+[[ "$migrated_count" = 2 ]]
+fixture_login FixtureLogin | jq -e '.code != 200'
+"${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' <<SQL
+DELETE FROM user WHERE id=93;
+INSERT INTO user (id,name,access_token) VALUES (94,'FixtureDuplicate','ISOLATED-FIXTURE-OTHER'),(95,'FixtureDuplicateReader','isolated-fixture-reader');
+SQL
+fixture_login FixtureLogin | jq -e '.code != 200'
+curl --noproxy '*' -fsS -H 'access_token: ISOLATED-FIXTURE-OTHER' "$profile" | jq -e '.code != 200'
+[[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$base/wallet/v2/deposits")" = 401 ]]
+"${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' <<SQL
+DELETE FROM user WHERE id IN (91,92,94,95);
+SQL
+echo 'MySQL 8.4: exact unique operator names and bearer values, role isolation, one-header rule, minimal profile and real legacy password upgrade passed.'
 # These are disabled test scheduler rows only. An audit write failure must roll
 # back the configuration edit itself, and the audit list must survive restart.
 audit="$base/admin/config/audit-logs"

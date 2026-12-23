@@ -55,6 +55,35 @@ in the process, and the database limits the query. The response shape and
 existing authorization checks are unchanged. This does not reconstruct
 missing old entries or audit other legacy administration routes.
 
+### Exact operator identity and legacy password migration
+
+Database username/token comparisons may follow case-insensitive or
+accent-insensitive collations. The application now treats those searches
+only as candidate lookup: the exact stored name or bearer value must match
+and resolve to one row. Duplicate exact names or tokens are unusable instead
+of arbitrarily selecting an account. Case-distinct, uniquely stored values
+remain distinct. Clients must supply one nonempty bearer token without
+whitespace, commas or control characters (up to the existing 255-character
+column limit). A successful login also requires that the exact token resolves
+to the same operator. Existing allowlist and deposit-reader restrictions and
+JSON success/error envelope remain unchanged.
+
+The own-profile response no longer serializes the user entity's password
+verifier, salt or bearer token. It supplies ID, name and the existing
+timestamps only. Profile and login responses use `Cache-Control: no-store`.
+
+The historical wallet used Commons Codec 1.16.0's empty-prefix MD5-crypt
+format, which newer Commons Codec versions reject. A strictly bounded
+verification-only compatibility path accepts that exact old stored format;
+success still immediately upgrades the verifier to PBKDF2 and clears its
+legacy salt. No new MD5 password is generated; creation remains PBKDF2.
+Malformed or empty historical credentials require secure reprovisioning.
+Synthetic historical vectors from the original official dependency and an
+actual HTTP login/upgrade are exercised in tests. This is not a new account
+provisioning, session-expiry, token-rotation or role-management system.
+Operators should rotate old credentials and resolve any duplicate records
+through secure provisioning.
+
 ### Write-only confidential configuration display
 
 The authenticated RPC configuration reads and related audit responses use

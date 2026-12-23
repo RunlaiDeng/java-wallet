@@ -25,6 +25,8 @@ class AdminXServiceImpl : AdminXService {
         val encoded = user.password ?: throw invalid()
         if (!OperatorPasswords.matches(password, encoded, user.salt)) throw invalid()
         val accessToken = user.accessToken?.takeIf(String::isNotBlank) ?: throw invalid()
+        val tokenOwner = userService.getByToken(accessToken) ?: throw invalid()
+        if (tokenOwner.id != user.id) throw invalid()
         if (!OperatorPasswords.isModern(encoded)) {
             user.password = OperatorPasswords.encode(password)
             user.salt = null
