@@ -111,6 +111,20 @@ database encryption, request-transport secrecy or complete audit-history
 cleanup. Review any historical credential exposure and rotate affected
 credentials when appropriate.
 
+### Local transaction-history pagination
+
+`GET /wallet/v1/get_transaction` preserves the legacy page envelope and type
+filter: `100` deposit, `200` withdrawal, `300` collection and `400` fee funding.
+Each returned row now reports its actual requested category, including
+collection and fee rows. Pages are zero-based, with `size` from 1 through 250;
+invalid bounds or an offset outside JPA's signed integer range produce legacy
+parameter error `501`, not a truncated success or a generic server error.
+Database ordering is descending stored creation date, then descending primary
+ID to distinguish equal timestamps. This avoids ties changing across pages of
+an unchanged history. Offset paging is not a cross-request snapshot during
+concurrent inserts/deletes. Reads neither acknowledge deposits nor alter chain
+state, and the existing IP/token/reader authorization is unchanged.
+
 ### Historical dashboard aggregates
 
 The existing authenticated `GET /admin/get_dashboard` returns the same row

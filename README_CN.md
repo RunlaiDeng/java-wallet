@@ -34,3 +34,5 @@ Swagger 在 [127.0.0.1:8080/swagger-ui/index.html](http://127.0.0.1:8080/swagger
 ## 同步监控
 
 同步任务运行时，受 IP 白名单和访问令牌保护的 `GET /admin/monitoring/chain-sync` 可按阶段查看同步次数、耗时和异常。正常返回不代表区块进度推进或资金到账。详见[监控说明](docs/MODERNIZATION.md#chain-synchronization-failure-isolation)。
+
+3.0 的待验收范围与独立交付门槛见[交付清单（英文）](docs/3_0_DELIVERY_GATES.md)。

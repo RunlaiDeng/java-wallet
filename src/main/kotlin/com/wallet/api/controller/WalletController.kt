@@ -157,7 +157,7 @@ class WalletController {
     }
 
     @GetMapping("get_transaction")
-    @Operation(summary = "获得记录", description = "type(充值 100 |提现 200| 归集 300|发送gas费 400)")
+    @Operation(summary = "获得记录", description = "type(充值 100 |提现 200| 归集 300|发送gas费 400); page从0开始，size 1..250，按创建时间、ID降序")
     fun getLocalTransaction(
         @RequestParam type: Int,
         @RequestParam page: Int,

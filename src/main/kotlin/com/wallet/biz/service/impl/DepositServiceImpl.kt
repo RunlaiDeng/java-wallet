@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
+import org.springframework.data.domain.Sort
 
 @Service
 class DepositServiceImpl: DepositService {
@@ -50,7 +51,9 @@ class DepositServiceImpl: DepositService {
             pre=pre.and(QDeposit.deposit.tokenSymbol.eq(entity.tokenSymbol))
         if(entity.chainType!=null)
             pre=pre.and(QDeposit.deposit.chainType.eq(entity.chainType))
-        return depositRepository.findAll(pre, PageRequest.of(find.page, find.size))
+        // Stable ordering across offset pages, including records with tied dates.
+        val sort = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))
+        return depositRepository.findAll(pre, PageRequest.of(find.page, find.size, sort))
     }
 
     override fun getById(id:Long): Deposit? {

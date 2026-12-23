@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
-import org.springframework.data.querydsl.QSort
+import org.springframework.data.domain.Sort
 
 @Service
 class WithdrawServiceImpl : WithdrawService {
@@ -21,7 +21,7 @@ class WithdrawServiceImpl : WithdrawService {
             pre = pre.and(QWithdraw.withdraw.hash.eq(entity.hash))
         if (entity.withdrawType != null)
             pre = pre.and(QWithdraw.withdraw.withdrawType.eq(entity.withdrawType))
-        val sort = QSort(QWithdraw.withdraw.createdAt.desc())
+        val sort = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))
 
         return withdrawRepository.findAll(pre, PageRequest.of(find.page, find.size, sort))
     }

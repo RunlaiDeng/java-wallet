@@ -161,6 +161,50 @@ DELETE FROM address WHERE chain_type='DASHBOARD_FIXTURE';
 DELETE FROM withdraw WHERE chain_type='DASHBOARD_FIXTURE';
 SQL
 echo 'MySQL 8.4: dashboard preserves exact chain labels, unknown buckets and historical row counts through the packaged JAR.'
+# Exercise the stored transaction-history endpoint through the compiled JAR.
+# Synthetic historical rows are neither chain transactions nor spend requests.
+"${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' <<SQL
+INSERT INTO deposit (hash,chain_type,address,amount,created_at,is_upload) VALUES
+ ('history-deposit-1','HISTORY_FIXTURE','history-recipient',1.25,'2026-02-01 00:00:00',0),
+ ('history-deposit-2','HISTORY_FIXTURE','history-recipient',1.25,'2026-02-01 00:00:00',0),
+ ('history-deposit-3','HISTORY_FIXTURE','history-recipient',1.25,'2026-02-01 00:00:00',0),
+ ('history-deposit-4','HISTORY_FIXTURE','history-recipient',1.25,'2026-02-01 00:00:00',0),
+ ('history-deposit-5','HISTORY_FIXTURE','history-recipient',1.25,'2026-01-01 00:00:00',0);
+INSERT INTO withdraw (hash,chain_type,from_address,to_address,amount,created_at,withdraw_type) VALUES
+ ('history-withdraw-1','HISTORY_FIXTURE','history-sender','history-recipient',1.25,'2026-02-01 00:00:00',100),
+ ('history-withdraw-2','HISTORY_FIXTURE','history-sender','history-recipient',1.25,'2026-02-01 00:00:00',100),
+ ('history-collect-1','HISTORY_FIXTURE','history-sender','history-recipient',1.25,'2026-02-01 00:00:00',200),
+ ('history-collect-2','HISTORY_FIXTURE','history-sender','history-recipient',1.25,'2026-02-01 00:00:00',200),
+ ('history-fee-1','HISTORY_FIXTURE','history-sender','history-recipient',1.25,'2026-02-01 00:00:00',300),
+ ('history-fee-2','HISTORY_FIXTURE','history-sender','history-recipient',1.25,'2026-02-01 00:00:00',300);
+SQL
+history="$base/wallet/v1/get_transaction"
+history_page() {
+  curl --noproxy '*' -fsS "${other[@]}" "$history?type=$1&page=$2&size=$3"
+}
+for page in 0 1 2 3; do history_page 100 "$page" 2; done | jq -se '
+  all(.[]; .code == 200 and .data.totalElements == 7 and .data.totalPages == 4) and
+  (map(.data.content)|add|map(.hash)) == ["history-deposit-4","history-deposit-3","history-deposit-2","history-deposit-1","history-deposit-5","fixture-hash","fixture-hash"] and
+  (map(.data.content)|add|all(.type == 100))'
+for pair in 200:withdraw 300:collect 400:fee; do
+  type=${pair%%:*}; prefix=${pair#*:}
+  (history_page "$type" 0 1; history_page "$type" 1 1; history_page "$type" 2 1) | jq -se --argjson type "$type" --arg prefix "$prefix" '
+    all(.[]; .code == 200 and .data.totalElements == 2 and .data.totalPages == 2) and
+    (map(.data.content)|add|map(.hash)) == ["history-"+$prefix+"-2","history-"+$prefix+"-1"] and
+    (map(.data.content)|add|all(.type == $type))'
+done
+history_page 100 0 251 | jq -e '.code == 501'
+history_page 100 -1 10 | jq -e '.code == 501'
+history_page 100 2147483647 250 | jq -e '.code == 501'
+[[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$history?type=100&page=0&size=1")" = 403 ]]
+history_unchanged=$("${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -N -s' <<SQL
+SELECT CONCAT((SELECT COUNT(*) FROM deposit WHERE chain_type='HISTORY_FIXTURE' AND is_upload=0),':',(SELECT COUNT(*) FROM withdraw WHERE chain_type='HISTORY_FIXTURE'));
+DELETE FROM deposit WHERE chain_type='HISTORY_FIXTURE';
+DELETE FROM withdraw WHERE chain_type='HISTORY_FIXTURE';
+SQL
+)
+[[ "$history_unchanged" = "5:6" ]]
+echo 'MySQL 8.4: all four stored history categories, stable tied-time pages, bounds, reader separation and nonmutating reads passed.'
 # Test write-only configuration with synthetic non-resolving endpoints only.
 rpc_fixture_old='https://fixture-userinfo:fixture-not-a-secret@rpc.invalid/fixture-opaque-path?key=fixture-query'
 rpc_fixture_new='https://fixture-other.invalid/fixture-opaque-replacement'

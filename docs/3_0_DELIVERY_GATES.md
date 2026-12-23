@@ -1,0 +1,50 @@
+# Wallet 3.0 delivery gates
+
+The service is a developer candidate, not an OKX-equivalent wallet, custody
+certification or a stable 3.0 release. The last completed baseline before
+this review (`f2027359c9ea098541750d216aa20bc6757ef1e2`) ran
+[official CI](https://github.com/RunlaiDeng/java-wallet/actions/runs/51442173537):
+202 standard tests and 40 independently reported MySQL tests passed; the
+compiled-JAR / MySQL smoke checks also passed. These are local, disposable
+fixtures, not a real payment or live-chain audit.
+
+## Implemented routes versus verified operation
+
+| Surface | Current backend / verified scope | Remaining boundary |
+| --- | --- | --- |
+| Gateway and operations | Spring Boot 4.2 / JDK 21, OpenAPI, preconfigured operator authentication and IP allowlist, no default accounts, explicit deposit-reader role, restricted withdrawal-policy administration, audit and monitoring. H2 HTTP and compiled-JAR / MySQL checks. | Separate scoped operational roles, credential rotation and lifecycle, browser and proxy hardening, load/abuse and independent security testing. |
+| Asset catalog and addresses | Authenticated per-chain capability inventory and configured symbol pairs; legacy address paths for BTC, BCH, BSV, LTC, DASH, DOGE, ETH, TRON, EOS and FIL. Tested inventory and SDK compatibility, not all address paths end-to-end. | Each chain needs actual address/key/network vectors, backend integration and custody policy. Solana SDK fixtures do not enable Solana backend; TON, Cardano and other catalog entries do not imply integration. |
+| Read-only chain data | BTC and ETH balance, hash detail and fee routes. Local RPC/ABI fixtures exercise relevant native and token cases; observed EVM receipt success/value/fees are distinguished. | Address-history v1 currently uses a fixed public BlockCypher BTC/ETH main route plus configured RPC detail. It is not a network-agnostic indexed history. Independently test network-specific history, tokens, finality, fees and provider failures. |
+| Deposit scan and delivery | ETH, Omni, TRON, watch-only import scheduler stages. Local replay/correlation/amount fixtures. Native UTXO scan is implemented but not scheduled. Explicit ACK (opt-in) is tested through real MySQL and restart; it is delivery, not proof of finality. | Verify configured networks with isolated nodes and then testnet, durable event identity across workers, fork/reorg reconciliation, backfill checkpointing and actual consumer idempotency. |
+| Outbound and signer | Legacy declared native withdrawals for the BTC family, ETH and TRON; Omni/ERC-20/TRC-20 token paths. Optional durable EVM and TRON bookkeeping; EVM receipt observation; synthetic signer/unsigned-construction and MySQL replay/rollback fixtures. Keystore/HSM HTTP controller is disabled by default; external signer fallback is off. | No live signer, funded wallet or payment test. Native typed BCH adapter is not integrated ([gates](BCH_3_0_MIGRATION.md)); EVM gateway is legacy gas-price only. Core signature support alone does not change these routes. Verify full signer hardware/authorization, idempotency, intent isolation and ambiguous submission recovery; no production claim. |
+| History and observability | Local history uses stored rows, while authenticated sync metrics measure stage returns/errors. Historical dashboard uses aggregated counts, not balances. | Legacy admin address/deposit/withdrawal lists still load full tables; migrate UI and API compatibly to bounded DB paging. Verify availability under representative volume, alerting, and backup/restore recovery. |
+
+## Acceptance before expanding support or releasing
+
+- [ ] **Exact dependency.** Keep SHA-pinned TokenCore RC26 until the replacement
+  is verified. For a new candidate reproduce the approved upstream source
+  and exact Maven artifacts, check all checksums and the nested JAR, dependency
+  graph, licensing and existing wallet linkages; independently rerun tests and
+  packaged-JAR / MySQL gates. No changing the version label alone.
+- [ ] **Isolated per-chain application acceptance.** Require chain/network and
+  address validation, read-only balances/transaction data, scan and replay,
+  units and fee rules, signer policy, disabled defaults and explicit operator
+  recovery paths. Test each advertised backend capability on a disposable node
+  and an appropriate testnet before claiming it. A catalog or SDK primitive is
+  never evidence of wallet-wide chain support. Post-quantum library primitives,
+  if available separately, do not make existing ECDSA/EdDSA chains resistant.
+- [ ] **State and recovery acceptance.** Stage schema migrations in a backup
+  copy, test old/new DB compatibility, restore and reconcile histories and
+  durable ledgers after interrupted deployments, provider failures, concurrency
+  and reorgs. Do not mix modes with unresolved rows. See
+  [deposit delivery](DEPOSIT_DELIVERY.md) and [outbound migrations](OUTBOUND_SAFETY.md).
+- [ ] **Controlled deployment acceptance.** Local Compose starts on host
+  loopback with private database; scheduler, withdrawal, keystore and key export
+  switches remain disabled. Before any production service, review least-privilege
+  accounts, secrets and backups, network egress, TLS/ingress, monitored capacity,
+  scoped signer access, incident procedures and independent security findings.
+  Perform deliberate staged acceptance; existing CI never deploys.
+
+The gates above are still open at the project level. A repaired isolated bug,
+a successful build or passing one gate for one chain is not approval to activate
+funded operations or mark the whole wallet as stable.

@@ -46,8 +46,6 @@ import org.consenlabs.tokencore.wallet.network.BitcoinCashMainNetParams
 import org.consenlabs.tokencore.wallet.transaction.BitcoinTransaction
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.data.domain.Page
-import org.springframework.data.domain.PageImpl
-import org.springframework.data.domain.PageRequest
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
 import org.web3j.abi.FunctionEncoder
@@ -70,6 +68,11 @@ import java.util.*
 open class WalletXServiceImpl : WalletXService, LogService() {
 
     override fun getLocalTransaction(type: Int?, page: Int, size: Int): Page<TransactionLogVo> {
+        // Bound materialization at the entry point; a huge offset also cannot
+        // be represented safely by the JPA query API. Do not silently truncate.
+        if (page < 0 || size !in 1..250 || page.toLong() * size > Int.MAX_VALUE) {
+            throw BizException(ErrorCode.ERROR_PARAM.code, "Invalid history pagination: page must be nonnegative, size 1..250, and offset within signed integer range")
+        }
         return when (type) {
             TxLogDict.DEPOSIT -> {
                 val find = PageEntity(Deposit())
@@ -86,7 +89,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                     txLogVo.type = TxLogDict.DEPOSIT
                     txLogVo
                 }
-                PageImpl(pageList.toList(), PageRequest.of(page, size), pageList.totalElements)
+                pageList
             }
             TxLogDict.WITHDRAW -> {
                 val find = PageEntity(Withdraw())
@@ -105,7 +108,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                     txLogVo.type = TxLogDict.WITHDRAW
                     txLogVo
                 }
-                PageImpl(pageList.toList(), PageRequest.of(page, size), pageList.totalElements)
+                pageList
             }
             TxLogDict.COLLECT -> {
                 val find = PageEntity(Withdraw())
@@ -121,10 +124,10 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                     txLogVo.time = it.createdAt
                     txLogVo.chainType = it.chainType
                     txLogVo.tokenSymbol = it.tokenSymbol
-                    txLogVo.type = TxLogDict.WITHDRAW
+                    txLogVo.type = TxLogDict.COLLECT
                     txLogVo
                 }
-                PageImpl(pageList.toList(), PageRequest.of(page, size), pageList.totalElements)
+                pageList
             }
             TxLogDict.SEND_FEE -> {
                 val find = PageEntity(Withdraw())
@@ -140,10 +143,10 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                     txLogVo.time = it.createdAt
                     txLogVo.chainType = it.chainType
                     txLogVo.tokenSymbol = it.tokenSymbol
-                    txLogVo.type = TxLogDict.WITHDRAW
+                    txLogVo.type = TxLogDict.SEND_FEE
                     txLogVo
                 }
-                PageImpl(pageList.toList(), PageRequest.of(page, size), pageList.totalElements)
+                pageList
             }
             else -> throw BizException(ErrorCode.ERROR_PARAM)
         }
