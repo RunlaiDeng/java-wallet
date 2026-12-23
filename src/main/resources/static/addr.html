@@ -9,7 +9,7 @@
     <meta name="description" content="">
     <meta name="author" content="">
 
-    <title>Java Wallet - Tables</title>
+    <title>Java Wallet - 地址记录</title>
 
     <!-- Custom fonts for this template -->
     <link href="vendor/fontawesome-free/css/all.min.css" rel="stylesheet" type="text/css">
@@ -21,7 +21,6 @@
     <link href="css/sb-admin-2.min.css" rel="stylesheet">
 
     <!-- Custom styles for this page -->
-    <link href="vendor/datatables/bootstrap-editable.css" rel="stylesheet">
     <link href="vendor/datatables/bootstrap-table.css" rel="stylesheet">
 
 
@@ -50,15 +49,17 @@
                 <div class="container-fluid">
 
                     <!-- Page Heading -->
-                    <h1 class="h3 mb-2 text-gray-800">Tables</h1>
+                    <h1 class="h3 mb-2 text-gray-800">地址记录</h1>
 
                     <!-- DataTales Example -->
                     <div class="card shadow mb-4">
                         <div class="card-header py-3">
-                            <h6 class="m-0 font-weight-bold text-primary">数据表单</h6>
+                            <h6 class="m-0 font-weight-bold text-primary">历史地址记录</h6>
                         </div>
 
                         <div class="card-body">
+                            <div id="address-list-status" class="alert alert-warning d-none" role="alert"></div>
+                            <div id="address-toolbar" class="small text-muted">服务端分页 · 搜索全部记录 · 仅查看地址与已存归集配置。私钥导出及授权操作不在此页。</div>
                             <div class="table-responsive">
                                 <table class="table table-bordered" id="dataTable" width="100%" cellspacing="0">
 
@@ -108,11 +109,11 @@
         </div>
     </div>
     <!-- Modal -->
-    <div class="modal fade" id="info" tabindex="-1" role="dialog" aria-labelledby="exampleModalLabel" aria-hidden="true">
+    <div class="modal fade" id="info" tabindex="-1" role="dialog" aria-labelledby="infoModalLabel" aria-hidden="true">
         <div class="modal-dialog" role="document">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title" id="infoModalLabel">Info</h5>
+                    <h5 class="modal-title" id="infoModalLabel">地址详情（只读）</h5>
                     <button type="button" class="close" data-dismiss="modal" aria-label="Close">
                         <span aria-hidden="true">&times;</span>
                     </button>
@@ -140,10 +141,9 @@
 
     <!-- Page level plugins -->
     <script src="vendor/datatables/bootstrap-table.js"></script>
-    <script src="vendor/datatables/bootstrap-table-editable.js"></script>
-    <script src="vendor/datatables/bootstrap-editable.js"></script>
 
     <!-- Page level custom scripts -->
+    <script src="js/demo/admin-history-table.js"></script>
     <script src="js/demo/addr.js"></script>
 
 

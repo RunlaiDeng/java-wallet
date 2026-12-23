@@ -338,7 +338,7 @@ class AdminController {
     }
 
     @GetMapping("get_addr_list")
-    @Operation(summary = "获取地址清单")
+    @Operation(summary = "获取地址清单", deprecated = true, description = "Compatibility: complete unbounded array. Prefer /admin/get_addr_page for browsing.")
     fun getAddrList(): TokenResponse<List<Address>> {
         val list = adminXService.getAddrList()
         return TokenResponse(list)
@@ -373,7 +373,7 @@ class AdminController {
     }
 
     @GetMapping("get_withdraw_list")
-    @Operation(summary = "获取提现列表")
+    @Operation(summary = "获取提现列表", deprecated = true, description = "Compatibility: complete unbounded array. Prefer /admin/get_withdraw_page for browsing.")
     fun getWithdrawList(): TokenResponse<List<Withdraw>> {
         val list = adminXService.getWithdrawList()
         return TokenResponse(list)

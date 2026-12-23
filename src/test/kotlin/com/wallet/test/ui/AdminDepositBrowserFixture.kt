@@ -25,6 +25,7 @@ object AdminDepositBrowserFixture {
         ).use { context ->
             val jdbc = context.getBean(JdbcTemplate::class.java)
             jdbc.execute("ALTER TABLE deposit ALTER COLUMN amount DECIMAL(64,18)")
+            jdbc.execute("ALTER TABLE withdraw ALTER COLUMN amount DECIMAL(64,18)")
             jdbc.update("INSERT INTO white(ip) VALUES ('127.0.0.1')")
             jdbc.update("INSERT INTO user(id,name,access_token) VALUES (18,'browser-fixture',?)", token)
             jdbc.batchUpdate("INSERT INTO deposit(id,hash,address,chain_type,token_symbol,amount,created_at,is_upload) VALUES (?,?,?,?,?,?,?,0)",
@@ -32,15 +33,31 @@ object AdminDepositBrowserFixture {
                     when (i) { 110 -> "needle%_Literal"; 109 -> "needlexYLiteral"; else -> "history-$i" },
                     if (i==110) "<b>literal</b>" else "recipient-$i", if (i%2==0) "CHAIN_ALPHA" else "CHAIN_BETA", "FIXTURE",
                     if (i==110) amount else BigDecimal("1.25"), Timestamp.valueOf(if (i==1) "2026-01-01 00:00:00" else "2026-02-01 00:00:00")) })
+            jdbc.batchUpdate("INSERT INTO address(id,address,chain_type,wallet_code,auto_collect,created_at) VALUES (?,?,?,?,?,?)",
+                (1..110).map { i -> arrayOf<Any?>(baseId+i,
+                    when (i) { 110 -> "needle%_Literal"; 109 -> "needlexYLiteral"; else -> "address-$i" },
+                    if (i%2==0) "CHAIN_ALPHA" else "CHAIN_BETA", if (i==110) "<b>reference</b>" else "reference-$i",
+                    i%2, Timestamp.valueOf(if (i==1) "2026-01-01 00:00:00" else "2026-02-01 00:00:00")) })
+            jdbc.batchUpdate("INSERT INTO withdraw(id,hash,from_address,to_address,chain_type,token_symbol,amount,withdraw_type,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (1..110).map { i -> arrayOf<Any?>(baseId+i,
+                    when (i) { 110 -> "needle%_Literal"; 109 -> "needlexYLiteral"; else -> "history-$i" },
+                    "sender-$i", if (i==110) "<b>literal</b>" else "recipient-$i", "CHAIN_ALPHA", "FIXTURE",
+                    when (i) { 110 -> amount; 109 -> BigDecimal("2"); else -> BigDecimal("10") },
+                    100+(i%3)*100, Timestamp.valueOf(if (i==1) "2026-01-01 00:00:00" else "2026-02-01 00:00:00")) })
             val port = requireNotNull((context as ServletWebServerApplicationContext).webServer).port
             val process = ProcessBuilder("node", args[0]).inheritIO().apply {
                 environment()["WALLET_BROWSER_FIXTURE_URL"] = "http://127.0.0.1:$port"
                 environment()["WALLET_BROWSER_FIXTURE_TOKEN"] = token
             }.start()
             try {
-                check(process.waitFor(90, TimeUnit.SECONDS)) { "Browser fixture timed out" }
+                check(process.waitFor(150, TimeUnit.SECONDS)) { "Browser fixture timed out" }
                 check(process.exitValue() == 0) { "Browser verification failed" }
                 check(jdbc.queryForObject("SELECT COUNT(*) FROM deposit WHERE is_upload=0", Long::class.java) == 110L)
+                check(jdbc.queryForObject("SELECT COUNT(*) FROM address WHERE auto_collect=1", Long::class.java) == 55L)
+                check(jdbc.queryForObject("SELECT COUNT(*) FROM address WHERE auto_collect=0", Long::class.java) == 55L)
+                check(jdbc.queryForObject("SELECT COUNT(*) FROM withdraw WHERE withdraw_type=100", Long::class.java) == 36L)
+                check(jdbc.queryForObject("SELECT COUNT(*) FROM withdraw WHERE withdraw_type=200", Long::class.java) == 37L)
+                check(jdbc.queryForObject("SELECT COUNT(*) FROM withdraw WHERE withdraw_type=300", Long::class.java) == 37L)
             } finally {
                 if (process.isAlive) process.destroyForcibly()
             }

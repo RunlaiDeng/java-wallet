@@ -241,6 +241,57 @@ SQL
 )
 [[ "$admin_history_unchanged" = '600:2' ]]
 echo 'MySQL 8.4: admin deposit page preserves 600-record search totals, bounded/tied-time pages, exact IDs/amounts, permissions and unmodified history; legacy complete array stays compatible.'
+# The remaining two administration history pages also use the packaged JAR
+# against independent stored rows. Never export keys or initiate payments.
+"${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' <<SQL
+INSERT INTO address(id,address,chain_type,wallet_code,auto_collect,created_at)
+WITH RECURSIVE fixture_numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM fixture_numbers WHERE n<480)
+SELECT 9007199254741000+n,
+       CASE WHEN n=480 THEN 'addr-page-needle%_Literal' WHEN n=479 THEN 'addr-page-needlexYLiteral' ELSE CONCAT('addr-page-',n) END,
+       'ADMIN_ADDRESS_PAGE_FIXTURE',CONCAT('fixture-reference-',n),MOD(n,2),'2026-03-01 00:00:00'
+FROM fixture_numbers ORDER BY n;
+INSERT INTO withdraw(id,hash,from_address,to_address,chain_type,token_symbol,amount,withdraw_type,created_at)
+WITH RECURSIVE fixture_numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM fixture_numbers WHERE n<480)
+SELECT 9007199254741000+n,
+       CASE WHEN n=480 THEN 'withdraw-page-needle%_Literal' WHEN n=479 THEN 'withdraw-page-needlexYLiteral' ELSE CONCAT('withdraw-page-',n) END,
+       CONCAT('fixture-sender-',n),CONCAT('fixture-recipient-',n),'ADMIN_WITHDRAW_PAGE_FIXTURE','FIXTURE',
+       CASE WHEN n=480 THEN 42.250000000000000001 WHEN n=479 THEN 2 ELSE 10 END,
+       100+MOD(n,3)*100,'2026-03-01 00:00:00'
+FROM fixture_numbers ORDER BY n;
+SQL
+stored_page() {
+  curl --noproxy '*' -fsS -G "${other[@]}" "$base/admin/$1" --data-urlencode "page=$2" --data-urlencode "size=$3" \
+    --data-urlencode "search=$4" --data-urlencode "sort=$5" --data-urlencode "order=$6"
+}
+for path in get_addr_page get_withdraw_page; do
+  for page in 0 1; do stored_page "$path" "$page" 25 '2026-03-01' createdAt desc; done | jq -se '
+    all(.[]; .code==200 and .data.total==480 and (.data.rows|length)==25) and
+    .[0].data.rows[0].id=="9007199254741480" and .[1].data.rows[0].id=="9007199254741455" and
+    (map(.data.rows)|add|map(.id)|unique|length)==50'
+  stored_page "$path" 20 25 '' id desc | jq -e '.code==200 and .data.total==480 and (.data.rows|length)==0'
+  stored_page "$path" 0 10 'NEEDLE%_' id desc | jq -e '.code==200 and .data.total==1 and .data.rows[0].id=="9007199254741480"'
+  stored_page "$path" 0 101 '' id desc | jq -e '.code==501'
+  stored_page "$path" 0 10 '' updatedAt desc | jq -e '.code==501'
+  [[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$base/admin/$path?page=0&size=10")" = 403 ]]
+  curl --noproxy '*' -fsS "$base/admin/$path?page=0&size=10" | jq -e '.code!=200'
+done
+stored_page get_addr_page 0 10 'fixture-reference-339' id desc | jq -e '.code==200 and .data.total==1 and .data.rows[0].walletCode=="fixture-reference-339"'
+stored_page get_addr_page 0 10 '自动归集' id desc | jq -e '.code==200 and .data.total==240 and all(.data.rows[]; .autoCollect==1)'
+stored_page get_addr_page 0 10 '不自动归集' id desc | jq -e '.code==200 and .data.total==240 and all(.data.rows[]; .autoCollect==0)'
+stored_page get_withdraw_page 0 10 '42.250000000000000001' id desc | jq -e '.code==200 and .data.total==1 and .data.rows[0].amount=="42.250000000000000001"'
+stored_page get_withdraw_page 0 10 '归集' id desc | jq -e '.code==200 and .data.total==160 and all(.data.rows[]; .withdrawType==200)'
+stored_page get_withdraw_page 0 3 '' amount asc | jq -e '.code==200 and .data.rows[0].id=="9007199254741479" and .data.rows[0].amount=="2.000000000000000000" and .data.rows[1].id=="9007199254741478"'
+for path in get_addr_list get_withdraw_list; do
+  curl --noproxy '*' -fsS "${other[@]}" "$base/admin/$path" | jq -e '.code==200 and (.data|length)==480'
+done
+stored_unchanged=$("${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -N -s' <<SQL
+SELECT CONCAT((SELECT COUNT(*) FROM address WHERE chain_type='ADMIN_ADDRESS_PAGE_FIXTURE' AND auto_collect=0),':',(SELECT COUNT(*) FROM address WHERE chain_type='ADMIN_ADDRESS_PAGE_FIXTURE' AND auto_collect=1),':',(SELECT COUNT(*) FROM withdraw WHERE chain_type='ADMIN_WITHDRAW_PAGE_FIXTURE' AND withdraw_type=100),':',(SELECT COUNT(*) FROM withdraw WHERE chain_type='ADMIN_WITHDRAW_PAGE_FIXTURE' AND withdraw_type=200),':',(SELECT COUNT(*) FROM withdraw WHERE chain_type='ADMIN_WITHDRAW_PAGE_FIXTURE' AND withdraw_type=300));
+DELETE FROM address WHERE chain_type='ADMIN_ADDRESS_PAGE_FIXTURE';
+DELETE FROM withdraw WHERE chain_type='ADMIN_WITHDRAW_PAGE_FIXTURE';
+SQL
+)
+[[ "$stored_unchanged" = '240:240:160:160:160' ]]
+echo 'MySQL 8.4: admin address and withdrawal pages preserve 480 rows each, stable bounded pages, exact ID/decimal, global search, numeric sort, permissions and stored state; legacy arrays remain full.'
 # Test write-only configuration with synthetic non-resolving endpoints only.
 rpc_fixture_old='https://fixture-userinfo:fixture-not-a-secret@rpc.invalid/fixture-opaque-path?key=fixture-query'
 rpc_fixture_new='https://fixture-other.invalid/fixture-opaque-replacement'

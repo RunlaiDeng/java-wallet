@@ -161,20 +161,51 @@ shown rather than silently interpreted as empty history. It is read-only, uses
 the same administrator token/IP policy, and never marks deposits delivered,
 changes chain state, or contacts an RPC. The legacy
 `GET /admin/get_transaction_list` array is unchanged for existing clients,
-explicitly deprecated for large histories. Legacy address and withdrawal
-administrator lists remain unbounded and are not migrated in this change.
+explicitly deprecated for large histories.
 
 There is an opt-in real-browser regression on a disposable H2 wallet instance:
 with Node.js, the Playwright package (development only; e.g. version 1.62.1),
 and Chromium installed, run `./gradlew verifyAdminDepositBrowser` after the
 pinned candidate preparation. `NODE_PATH` may point at the development
 `node_modules` directory; `CHROMIUM_EXECUTABLE` may select an existing browser
-binary. The fixture tests actual rendered pagination/navigation, search beyond
-the current page, exact values, safe display, and error/recovery without
-calling the legacy array or contacting external fonts/services. Node/Playwright
+binary. The fixture tests all three administration history pages: actual rendered
+pagination/navigation, global literal and status search, exact values, safe
+display, and error/recovery without calling legacy arrays, wallet operations,
+or contacting external fonts/services. Node/Playwright
 are not required by the production JAR or the normal JVM build. The normal
 CI also verifies SQL pagination and genuine MySQL compiled-JAR requests with
 hundreds of synthetic records.
+
+### Bounded administrator address and withdrawal history
+
+The existing `addr.html` and `withdraw.html` tables now use authenticated
+`GET /admin/get_addr_page` and `GET /admin/get_withdraw_page`, respectively.
+They use the same page envelope, limits, defaults, literal search (including
+displayed status/type labels), error behavior and stable primary-key sort
+as the deposit page. Address sort fields: `id`, `createdAt`, `chainType`,
+`autoCollect`. Withdrawal sort fields: `id`, `createdAt`, `chainType`,
+`tokenSymbol`, `amount` (numeric), `withdrawType`. The exact status label
+takes precedence over overlapping partial labels. Other displayed fields use
+literal substring matching. Counts are not cross-request snapshots, and
+global searches can still scan stored rows; only a bounded page is returned.
+
+Address details display the same authorized public address metadata, wallet
+reference and stored collection setting, not key material. The former GET
+key-export action did not correspond to an authorized endpoint; the old
+edit/delete controls also had no functional backend here. Those controls
+are not offered by this read-only page. Withdrawal type is displayed using
+its stored value rather than a misleading client-only editor. The existing
+explicit authorization paths elsewhere, including their disabled defaults,
+remain unchanged. These pages do not call those paths or change stored records.
+
+The deprecated `/admin/get_addr_list` and `/admin/get_withdraw_list` complete
+arrays are retained unchanged for existing clients, not silently capped.
+The new read-only pages serialize ID and withdrawal amounts as exact
+strings and omit undisplayed address memo/update metadata. The actual
+H2/HTTP regression proves that the old arrays materialize all 480 rows
+each; the new routes query a bounded 25-row page with database count.
+The compiled-JAR MySQL smoke uses 480 records each, plus the opt-in
+Chromium fixture described above.
 
 ### Local transaction-history pagination
 
