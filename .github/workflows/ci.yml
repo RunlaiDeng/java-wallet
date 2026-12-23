@@ -55,6 +55,7 @@ jobs:
             build/test-results/outbound-mysql/TEST-com.wallet.test.OutboundLedgerTest.xml
             build/test-results/outbound-mysql/TEST-com.wallet.test.EvmDurableCoordinatorTest.xml
             build/test-results/outbound-mysql/TEST-com.wallet.test.EvmReceiptObservationTest.xml
+            build/test-results/outbound-mysql/TEST-com.wallet.test.TronSubmissionJournalTest.xml
           if-no-files-found: ignore
       - name: Exercise withdrawal policy through the compiled wallet and disposable MySQL
         run: bash .github/ci/test-withdrawal-policy-compose.sh

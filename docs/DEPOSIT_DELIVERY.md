@@ -54,6 +54,17 @@ the same ZIP digest; never substitute another core without revalidation.
    separately after checking their schema. ACK uses the existing delivery field;
    it requires no migration of financial records.
 
+## Native Bitcoin RPC output format
+
+The native Bitcoin/fork scan and BTC transaction details accept the current
+Bitcoin Core `scriptPubKey.address` field (Core 23 no longer returns the old
+array) and a single unambiguous `addresses` entry from legacy nodes. No
+credit or unique recipient is inferred from multiple, conflicting,
+non-address or malformed destinations. The resolved output still has to
+match the wallet's configured address exactly to be scanned as its deposit.
+This changes RPC shape handling only, not scanning backfill, event
+deduplication, transaction confirmation, or node trust assumptions.
+
 ## Protocol
 
 - `GET /wallet/v2/deposits?limit=100` lists the oldest unacknowledged rows,

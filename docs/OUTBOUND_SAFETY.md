@@ -141,6 +141,14 @@ The CI acceptance uses temporary H2 and MySQL, synthetic node and signer
 substitutes, and separate JVM workers against the same disposable MySQL store.
 It does not verify a real chain, own funds, or a production deployment.
 
+For a durable withdrawal, repeating the same authorized and unchanged intent
+returns its already-recorded transaction ID even if its earlier submission
+reduced the available balance. A new withdrawal still needs the current
+native amount plus fee, or the current token and native fee balances, before
+it can claim a nonce or reach the signer. An ERC-20 replay may still read the
+token denomination to match exact calldata. This repeat acknowledgement is
+not finality; use the scoped status/receipt rules below.
+
 ## Optional EVM receipt observation (disabled by default)
 
 1. Keep the three durable migrations above, then apply
@@ -222,3 +230,45 @@ This only corrects native amount and change construction. It does not add
 CashTokens, a new signing backend, UTXO reservation, canonical confirmation,
 or InnoDB-backed broadcast recovery for BCH/BSV. Do not use a returned
 transaction ID as payment finality.
+
+## Optional durable TRON submissions (disabled by default)
+
+Stop legacy TRON withdrawals, sweeps, and fee funding, reconcile in-flight
+legacy attempts, then apply `db/migrations/2026-12-23-tron-submission.sql`.
+Enable `WALLET_DURABLE_TRON_ENABLED` consistently across every worker using the
+same wallet database, and configure `TRON_GENESIS_BLOCK_ID` to the independently
+verified 64-hex genesis block ID of the intended node. Do not mix durable
+and legacy processes. The migration must use InnoDB. The local node must
+support the documented TRON FullNode HTTP prepare and broadcasthex endpoints.
+
+A withdrawal requires the authenticated operator's `Idempotency-Key` and an
+explicit sender. Collection jobs and fee funding scope the attempt to the
+persisted queue row. The original request and submitting account are bound
+to the same network for the life of the journal entry. A second worker does
+not prepare or send a replacement while that account has an unresolved
+attempt. Draft inspection and reference reads do not leave a sender hold if
+they fail before a worker is elected to sign. After the claim commits,
+`PREPARING` means signing may have started; never use a fresh key to bypass
+it. The actual raw transaction ID is persisted before any network broadcast.
+Transaction drafts must match the owner, destination, exact
+amount, token contract and explicit fee cap, with a fresh reference block
+verified through the configured node. Private keys and signed wire payloads
+are not persisted in this journal.
+
+`GET /wallet/v1/send_status_tron` reads the authenticated operator's original
+attempt by the same idempotency key, with no node request. `PREPARING` may
+have no transaction ID. `SUBMITTING` and `OUTCOME_UNKNOWN` hold the original
+ID through timeouts, process loss, or failures committing local bookkeeping.
+Do not create a replacement payment in those cases. There is no automatic
+unlock, re-sign, resubmit, or operator reset endpoint. Review the original
+ID using the node's read-only solidified transaction and receipt endpoints
+before deciding how to recover it; the wallet does not perform that
+reconciliation or simple retries automatically.
+
+`BROADCAST_ACKNOWLEDGED` records only the FullNode's positive acknowledgment
+of the same transaction ID, not inclusion, execution, payment or finality.
+Fee funding leaves the queue unready until a later call independently
+observes sufficient balance. Local bookkeeping is part of the acknowledgment
+transaction. The only actual network dependency is the trusted configured
+node, not an independent consensus quorum. This option does not change HSM
+custody, enable bulk or token features, or attest to any production broadcast.

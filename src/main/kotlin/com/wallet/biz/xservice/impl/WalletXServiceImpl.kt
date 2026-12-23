@@ -14,10 +14,18 @@ import com.wallet.biz.domain.vo.BTCScript
 import com.wallet.biz.domain.vo.TransactionLogVo
 import com.wallet.biz.domain.vo.TransactionVo
 import com.wallet.biz.outbound.EvmOutboundGateway
+import com.wallet.biz.outbound.EvmOutboundFields
 import com.wallet.biz.outbound.EvmSpendAuthority
+import com.wallet.biz.outbound.TronDurableGateway
+import com.wallet.biz.outbound.TronSubmissionJournal
 import com.wallet.biz.outbound.WithdrawalPolicyGuard
 import com.wallet.biz.request.HsmRequest
+import com.wallet.biz.rpc.Erc20ObservedTransfer
+import com.wallet.biz.rpc.EvmExecutionStatus
+import com.wallet.biz.rpc.EvmObservedExecutionFee
+import com.wallet.biz.rpc.Erc20ObservedDetail
 import com.wallet.biz.rpc.RpcClient
+import com.wallet.biz.rpc.UtxoScriptRecipient
 import com.wallet.biz.service.*
 import com.wallet.biz.utils.EvmWithdrawalBudget
 import com.wallet.biz.utils.ETHUtils
@@ -220,7 +228,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                                     val vin = sendTransaction.vOut()[it.vout()]
                                     fromValue += vin.value()
                                     val btcScript = BTCScript()
-                                    btcScript.address = vin.scriptPubKey().addresses()?.firstOrNull()
+                                    btcScript.address = UtxoScriptRecipient.single(vin.scriptPubKey())
                                     btcScript.value = vin.value()
                                     btcScript
                                 } else {
@@ -230,7 +238,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                             vo.to = transaction.vOut().map {
                                 toValue += it.value()
                                 val btcScript = BTCScript()
-                                btcScript.address = it.scriptPubKey().addresses()?.firstOrNull()
+                                btcScript.address = UtxoScriptRecipient.single(it.scriptPubKey())
                                 btcScript.value = it.value()
                                 btcScript
                             }
@@ -253,25 +261,17 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                     ChainType.ETHEREUM -> {
                         val rpc = rpcClient.ethRpc()
                         val transaction = rpc.ethGetTransactionByHash(getTransactionByHashPo.hash).send().result
+                        vo.fee = null
                         if (getTransactionByHashPo.tokenAddress == null) {
                             vo.txid = transaction.hash
                             vo.from = transaction.from
                             vo.to = transaction.to
                             vo.value = transaction.value.toBigDecimal().divide(BigDecimal.TEN.pow(18))
-                            vo.fee =
-                                (transaction.gas * transaction.gasPrice).toBigDecimal().divide(BigDecimal.TEN.pow(18))
+                            vo.fee = EvmObservedExecutionFee.read(rpc, getTransactionByHashPo.hash, transaction)
                         } else {
-                            if (transaction.to == getTransactionByHashPo.tokenAddress) {
-                                val decimals = ethUtils.getETHContractDecimals(transaction.to)
-                                vo.from = transaction.from
-                                val input = decodeTransferInput(transaction.input)
-                                vo.pass = input.pass
-                                vo.to = input.to
-                                vo.value = input.value!!.toBigDecimal().divide(BigDecimal.TEN.pow(decimals))
-                                vo.txid = transaction.hash
-                                vo.fee = (transaction.gas * transaction.gasPrice).toBigDecimal()
-                                    .divide(BigDecimal.TEN.pow(18))
-                            }
+                            return listOf(Erc20ObservedDetail.read(
+                                rpc, ethUtils, getTransactionByHashPo.hash, transaction, getTransactionByHashPo.tokenAddress!!
+                            ))
                         }
                         listOf(vo)
                     }
@@ -340,6 +340,8 @@ open class WalletXServiceImpl : WalletXService, LogService() {
 
     @Autowired
     lateinit var evmOutbound: EvmOutboundGateway
+    @Autowired
+    lateinit var tronOutbound: TronDurableGateway
 
     override fun send(sendPo: SendPo, authenticatedOperatorId: Long?, idempotencyKey: String?): String {
         if (!walletProperties.operations.withdrawEnabled) {
@@ -350,6 +352,12 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         }
         val durable = sendPo.chain == ChainType.ETHEREUM && walletProperties.operations.durableEvm
         val daily = withdrawalPolicyGuard.requireAllowed(sendPo.chain, sendPo.symbol, sendPo.amount!!, sendPo.data, durable)
+        val tronAuthority = if (sendPo.chain == ChainType.TRON && walletProperties.operations.durableTron) {
+            if (sendPo.from.isNullOrBlank() || (!sendPo.data.isNullOrEmpty() && sendPo.data != "0x")) {
+                throw BizException(ErrorCode.ERROR_PARAM.code, "Durable TRON withdrawal requires an explicit sender and no arbitrary data")
+            }
+            TronSubmissionJournal.Authority.withdrawal(authenticatedOperatorId, idempotencyKey)
+        } else null
         val authority = if (durable) {
             if (sendPo.from.isNullOrBlank() || sendPo.gas == null) {
                 throw BizException(ErrorCode.ERROR_PARAM.code, "Durable EVM withdrawal requires an explicit sender and gas price")
@@ -359,7 +367,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
             }
             EvmSpendAuthority.withdrawal(authenticatedOperatorId, idempotencyKey)
         } else {
-            if (idempotencyKey != null) {
+            if (idempotencyKey != null && tronAuthority == null) {
                 throw BizException(ErrorCode.ERROR_PARAM.code, "Durable idempotency is not enabled for this withdrawal")
             }
             null
@@ -423,8 +431,8 @@ open class WalletXServiceImpl : WalletXService, LogService() {
             }
             ChainType.TRON -> {
                 when (sendPo.symbol) {
-                    null -> sendTRX(sendPo)
-                    else -> sendTRC20(sendPo)
+                    null -> sendTRX(sendPo, tronAuthority)
+                    else -> sendTRC20(sendPo, tronAuthority)
                 }
             }
             ChainType.BITCOIN -> {
@@ -502,9 +510,15 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         return txid
     }
 
-    private fun sendTRX(sendPo: SendPo): String {
+    private fun sendTRX(sendPo: SendPo, authority: TronSubmissionJournal.Authority?): String {
         log("开始${ChainType.TRON}转币 转出地址:${sendPo.from} 转入地址:${sendPo.to} 数量:${sendPo.amount}")
         val amount = TronSpendUnits.native(sendPo.amount)
+        if (authority != null) {
+            return tronOutbound.submit(authority, sendPo.from!!, sendPo.to!!, null, amount, null,
+                { hsmRequest.exportWallet(sendPo.fromWalletCode!!, KeyType.PRIVATE) }) { txid ->
+                    saveWithReocord(sendPo.amount!!, txid, sendPo.to!!, sendPo.from!!, WithType.SEND, ChainType.TRON, "")
+                }.transactionId
+        }
         val trxApi = rpcClient.trxApi()
         val privateKey = hsmRequest.exportWallet(sendPo.fromWalletCode!!, KeyType.PRIVATE)
         val node = trxApi.easyTransferByPrivate(privateKey, sendPo.to!!, amount)
@@ -521,7 +535,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         return txid
     }
 
-    private fun sendTRC20(sendPo: SendPo): String {
+    private fun sendTRC20(sendPo: SendPo, authority: TronSubmissionJournal.Authority?): String {
         log("开始${ChainType.TRON}代币${sendPo.symbol}转币 转出地址:${sendPo.from} 转入地址:${sendPo.to} 数量:${sendPo.amount}")
         val walletToken = Token()
         walletToken.tokenSymbol = sendPo.symbol
@@ -529,11 +543,22 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         val token =
             walletTokenService.getByBean(walletToken).singleOrNull() ?: throw BizException(ErrorCode.NO_THIS_SYMBOL)
         val fee = TronSpendUnits.contractFeeLimit(token.gasLimit)
+        val existing = authority?.let { tronOutbound.status(it) }
+        if (existing != null && existing.phase != "BROADCAST_ACKNOWLEDGED") {
+            val suffix = existing.transactionId?.let { "; original transaction $it" }.orEmpty()
+            throw BizException(ErrorCode.API_NETWORK_BUSY.code, "TRON payment remains held$suffix; do not resubmit")
+        }
         val api = rpcClient.trxApi()
         val decimals = api.contractDecimals(token.tokenAddress)
         val amount = TronSpendUnits.token(sendPo.amount, decimals)
-        val available = api.contractBalanceUnits(token.tokenAddress, sendPo.from!!)
-        if (available < amount.toBigInteger()) throw BizException(ErrorCode.INSUFFICIENT_BALANCE)
+        if (existing == null && api.contractBalanceUnits(token.tokenAddress, sendPo.from!!) < amount.toBigInteger())
+            throw BizException(ErrorCode.INSUFFICIENT_BALANCE)
+        if (authority != null) {
+            return tronOutbound.submit(authority, sendPo.from!!, sendPo.to!!, token.tokenAddress, amount, fee,
+                { hsmRequest.exportWallet(sendPo.fromWalletCode!!, KeyType.PRIVATE) }) { txid ->
+                    saveWithReocord(sendPo.amount!!, txid, sendPo.to!!, sendPo.from!!, WithType.SEND, ChainType.TRON, token.tokenSymbol)
+                }.transactionId
+        }
         val privateKey = hsmRequest.exportWallet(sendPo.fromWalletCode!!, KeyType.PRIVATE)
         val node = api.easyTransferContractByPrivate(
             privateKey,
@@ -657,12 +682,14 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         val gasLimit = sendPo.gasLimit ?: token.gasLimit
             ?: throw BizException(ErrorCode.ERROR_PARAM.code, "Token gas limit must be configured")
         val decimals = ethUtils.getWithdrawalTokenDecimals(network.rpc, contract)
-        val tokenBalance = ethUtils.getWithdrawalTokenBalance(network.rpc, contract, from)
-        val nativeBalance = ethUtils.getBalanceWei(network.rpc, from)
-        val atomic = EvmWithdrawalBudget.requireToken(amount, decimals, tokenBalance, nativeBalance, gasPrice, gasLimit)
+        val atomic = EvmWithdrawalBudget.tokenUnits(amount, decimals)
         val result = evmOutbound.submit(
             network, from, checkNotNull(sendPo.fromWalletCode), contract, BigDecimal.ZERO, gasPrice, gasLimit,
-            ethUtils.createContractTransferData(atomic, to), authority
+            ethUtils.createContractTransferData(atomic, to), authority, preflight = {
+                val tokenBalance = ethUtils.getWithdrawalTokenBalance(network.rpc, contract, from)
+                val nativeBalance = ethUtils.getBalanceWei(network.rpc, from)
+                EvmWithdrawalBudget.requireTokenBalances(atomic, tokenBalance, nativeBalance, gasPrice, gasLimit)
+            }
         )
         if (!result.replay) saveWithReocord(amount, result.hash, to, from, WithType.SEND, ChainType.ETHEREUM, checkNotNull(sendPo.symbol))
         result.hash
@@ -674,9 +701,11 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         val amount = checkNotNull(sendPo.amount)
         val gasPrice = sendPo.gas ?: rpcClient.getGasPrice(network.rpc)
         val gasLimit = sendPo.gasLimit ?: 21000L
-        EvmWithdrawalBudget.requireNative(amount, ethUtils.getBalanceWei(network.rpc, from), gasPrice, gasLimit)
         val result = evmOutbound.submit(
-            network, from, checkNotNull(sendPo.fromWalletCode), to, amount, gasPrice, gasLimit, sendPo.data, authority, daily
+            network, from, checkNotNull(sendPo.fromWalletCode), to, amount, gasPrice, gasLimit, sendPo.data, authority, daily,
+            preflight = {
+                EvmWithdrawalBudget.requireNative(amount, ethUtils.getBalanceWei(network.rpc, from), gasPrice, gasLimit)
+            }
         )
         if (!result.replay) saveWithReocord(amount, result.hash, to, from, WithType.SEND, ChainType.ETHEREUM, "")
         result.hash
@@ -891,8 +920,13 @@ open class WalletXServiceImpl : WalletXService, LogService() {
             return
         }
         val addressInDb = checkAddressInDb(map, addr)
-        if (addressInDb) {
-            if (!checkTxStatus(it.hash, ChainType.ETHEREUM)) return
+        // A valid zero-value call is not a native deposit; token processing remains independent.
+        val nativeWei = if (addressInDb) EvmOutboundFields.quantity(it.valueRaw) else null
+        if (nativeWei != null && nativeWei.signum() > 0) {
+            // Unknown receipts must abort this scan so the checkpoint is not moved past a possible deposit.
+            val successful = EvmExecutionStatus.read(rpcClient.ethRpc(), it.hash, it)
+                ?: throw EvmExecutionStatus.unavailable()
+            if (!successful) return
             log(" ${ChainType.ETHEREUM} 接收地址${addr}是钱包数据库地址")
             depositService.getByHash(it.hash)?.let { tx ->
                 log("${ChainType.ETHEREUM} 交易hash${it.hash}已经入账数据库，只更新确认数，跳过入账操作")
@@ -902,7 +936,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
             val transaction = Deposit()
             transaction.hash = it.hash
             transaction.address = addr
-            transaction.amount = BigDecimal(it.value).divide(BigDecimal.TEN.pow(18))
+            transaction.amount = nativeWei.toBigDecimal().movePointLeft(18)
             transaction.isUpload = 0
             transaction.chainType = ChainType.ETHEREUM
             transaction.confirmTime = Date()
@@ -935,20 +969,38 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                 val addressInDbContract = checkAddressInDb(map, input.to)
                 if (addressInDbContract) {
                     log("${ChainType.ETHEREUM} 交易hash${it.hash}为合约交易，判断接收地址${input.to}为本数据库地址")
-                    depositService.getByHash(it.hash)?.let { tx ->
-                        log("${ChainType.ETHEREUM} 交易hash${it.hash}已经入账数据库，只更新确认数，跳过入账操作")
-                        depositService.refreshConfirmations(tx.id, diffHeight)
+                    val rpc = rpcClient.ethRpc()
+                    val receipt = EvmExecutionStatus.matchingReceipt(rpc, it.hash, it)
+                        ?: throw EvmExecutionStatus.unavailable()
+                    if (!(EvmExecutionStatus.success(receipt) ?: throw EvmExecutionStatus.unavailable())) return
+                    val creditedUnits = Erc20ObservedTransfer.units(receipt, it, contract.tokenAddress, input.to!!)
+                    if (creditedUnits.signum() == 0) return
+
+                    val decimals = ethUtils.getObservedTokenDecimals(rpc, contract.tokenAddress, receipt.blockNumber)
+                    val amount = creditedUnits.toBigDecimal().movePointLeft(decimals)
+                    val tokenSymbol = contract.tokenSymbol?.takeIf { symbol -> symbol.isNotBlank() }
+                        ?: throw EvmExecutionStatus.unavailable()
+                    val existing = depositService.findByEntity(PageEntity(Deposit().apply {
+                        hash = it.hash
+                        chainType = ChainType.ETHEREUM
+                        address = input.to
+                        this.tokenSymbol = tokenSymbol
+                    }).apply { size = 2 })
+                    if (existing.totalElements > 1L) throw EvmExecutionStatus.unavailable()
+                    existing.content.firstOrNull()?.let { previous ->
+                        if (previous.amount?.compareTo(amount) != 0) {
+                            throw BizException(ErrorCode.API_NETWORK_BUSY.code,
+                                "Previously recorded token credit differs from its receipt; reconcile before advancing")
+                        }
+                        depositService.refreshConfirmations(previous.id, diffHeight)
                         return
                     }
-                    val decimals = ethUtils.getETHContractDecimals(contract.tokenAddress)
-                    log("${ChainType.ETHEREUM} 合约${contract.tokenAddress}精度为${decimals}")
-                    val amount = BigDecimal(input.value!!).divide(BigDecimal.TEN.pow(decimals))
                     val transaction = Deposit()
                     transaction.chainType = ChainType.ETHEREUM
                     transaction.address = input.to!!
                     transaction.amount = amount
                     transaction.confirmTime = Date()
-                    transaction.tokenSymbol = contract.tokenSymbol
+                    transaction.tokenSymbol = tokenSymbol
                     transaction.isUpload = 0
                     transaction.hash = it.hash
                     transaction.confirmations = diffHeight
@@ -1029,17 +1081,8 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         return false
     }
 
-    override fun checkTxStatus(hash: String, chain: String): Boolean {
-        return when (chain) {
-            ChainType.ETHEREUM -> {
-                val rpc = rpcClient.ethRpc()
-                val res = rpc.handleError(rpc.ethGetTransactionReceipt(hash).send())
-                val receipt = res.transactionReceipt.get()
-                receipt.isStatusOK
-            }
-            else -> true
-        }
-    }
+    override fun checkTxStatus(hash: String, chain: String): Boolean =
+        chain == ChainType.ETHEREUM && EvmExecutionStatus.read(rpcClient.ethRpc(), hash) == true
 
     private fun decodeTransferInput(inputData: String): DecodedTransferInput {
         val i = DecodedTransferInput()

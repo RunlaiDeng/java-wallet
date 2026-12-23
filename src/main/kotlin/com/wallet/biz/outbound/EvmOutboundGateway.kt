@@ -55,7 +55,8 @@ class EvmOutboundGateway(
     internal fun submit(
         network: Network, from: String, walletCode: String, to: String, amount: BigDecimal,
         gasPriceGwei: Int, gasLimit: Long, data: String?,
-        authority: EvmSpendAuthority? = null, dailyMaximum: BigDecimal? = null
+        authority: EvmSpendAuthority? = null, dailyMaximum: BigDecimal? = null,
+        preflight: () -> Unit = {}
     ): EvmSubmission {
         val sender = EvmOutboundFields.address(from)
         val destination = EvmOutboundFields.address(to)
@@ -97,7 +98,7 @@ class EvmOutboundGateway(
             return engine.execute(
                 scoped, "eip155:${network.chainId}", sender,
                 listOf(walletCode, destination, value.toString(), gasPrice.toString(), gasLimit.toString(), payload),
-                daily, ::nonce, ::sign, { requireIdentity(network) }, ::send
+                daily, ::nonce, ::sign, { requireIdentity(network) }, ::send, preflight
             )
         }
         if (authority != null || dailyMaximum != null) throw EvmOutboundFields.invalid("Durable EVM mode is not enabled")
@@ -107,6 +108,7 @@ class EvmOutboundGateway(
             if (previous?.uncertain == true) {
                 throw EvmOutboundFields.unavailable("Previous EVM submission is unresolved; do not retry the payout")
             }
+            preflight()
             val nonce = nonce()
             if (previous != null && nonce < previous.next) {
                 throw EvmOutboundFields.unavailable("EVM pending nonce has not caught up with the previous submission")

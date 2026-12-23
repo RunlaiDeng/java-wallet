@@ -87,20 +87,24 @@ class EvmDurableCoordinator(
         authority: EvmSpendAuthority, network: String, account: String, terms: List<String>,
         daily: DailyOutboundBudget.Limit?, pendingNonce: () -> BigInteger,
         sign: (BigInteger) -> EvmSignedEnvelope.Validated,
-        beforeSubmit: () -> Unit, submit: (EvmSignedEnvelope.Validated) -> Unit
+        beforeSubmit: () -> Unit, submit: (EvmSignedEnvelope.Validated) -> Unit,
+        preflight: () -> Unit = {}
     ): EvmSubmission {
         val fingerprint = digest(listOf("wallet/evm/intent/v1", network, account) + terms +
             listOf(daily?.asset ?: "", daily?.amount?.toString() ?: "", daily?.maximum?.toString() ?: ""))
+        fun prior() = ledger.findExact(authority.actor, network, authority.key, authority.purpose, fingerprint)
         try {
-            val request = ledger.open(authority.actor, network, authority.key, authority.purpose, fingerprint)
-            when (request.phase) {
-                OutboundLedger.Phase.SUBMITTED, OutboundLedger.Phase.OBSERVED, OutboundLedger.Phase.CONFIRMED -> {
-                    val hash = request.transactionRef ?: error("Durable receipt is missing its transaction identity")
-                    return EvmSubmission("0x$hash", replay = true)
-                }
-                OutboundLedger.Phase.REQUESTED, OutboundLedger.Phase.RESERVED -> Unit
-                else -> throw EvmOutboundFields.unavailable("Existing EVM intent is unresolved or closed; do not issue a new payout")
+            prior()?.let { replay(it)?.let { existing -> return existing } }
+            try {
+                preflight()
+            } catch (failure: Exception) {
+                // A competing same-key attempt may have been accepted while the balance was read.
+                // If it's still not acknowledged, propagate the failure without opening another request.
+                prior()?.let { replay(it)?.let { existing -> return existing } }
+                throw failure
             }
+            val request = ledger.open(authority.actor, network, authority.key, authority.purpose, fingerprint)
+            replay(request)?.let { return it }
             val nonce = pendingNonce()
             val resource = OutboundLedger.Resource.EvmNonce(network, account, nonce)
             ledger.reserveEvm(request.id, resource, daily)
@@ -128,6 +132,15 @@ class EvmDurableCoordinator(
         } catch (e: OutboundLedger.Conflict) {
             throw EvmOutboundFields.unavailable(e.message ?: "Durable EVM intent cannot proceed")
         }
+    }
+
+    private fun replay(request: OutboundLedger.Intent): EvmSubmission? = when (request.phase) {
+        OutboundLedger.Phase.SUBMITTED, OutboundLedger.Phase.OBSERVED, OutboundLedger.Phase.CONFIRMED -> {
+            val hash = request.transactionRef ?: error("Durable receipt is missing its transaction identity")
+            EvmSubmission("0x$hash", replay = true)
+        }
+        OutboundLedger.Phase.REQUESTED, OutboundLedger.Phase.RESERVED -> null
+        else -> throw EvmOutboundFields.unavailable("Existing EVM intent is unresolved or closed; do not issue a new payout")
     }
 
     private fun digest(terms: List<String>): String {

@@ -10,6 +10,8 @@ import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.handler.service.CollectService
 import com.wallet.biz.outbound.EvmOutboundGateway
 import com.wallet.biz.outbound.EvmSpendAuthority
+import com.wallet.biz.outbound.TronDurableGateway
+import com.wallet.biz.outbound.TronSubmissionJournal
 import com.wallet.biz.request.HsmRequest
 import com.wallet.biz.rpc.RpcClient
 import com.wallet.biz.service.AddressAdminService
@@ -30,6 +32,7 @@ import org.consenlabs.tokencore.foundation.utils.NumericUtil
 import org.consenlabs.tokencore.wallet.model.ChainType
 import org.consenlabs.tokencore.wallet.network.BitcoinCashMainNetParams
 import org.springframework.beans.factory.annotation.Autowired
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import wf.bitcoin.javabitcoindrpcclient.BitcoinJSONRPCClient
 import wf.bitcoin.javabitcoindrpcclient.BitcoindRpcClient
@@ -41,6 +44,11 @@ import java.math.BigInteger
  */
 @Service
 class CollectServiceImpl : CollectService{
+    @Autowired lateinit var tronOutbound: TronDurableGateway
+    private val tronLog = LoggerFactory.getLogger(CollectServiceImpl::class.java)
+
+    private val durableTron: Boolean get() = this::tronOutbound.isInitialized && tronOutbound.enabled
+
 
     override fun collectOMNI() {
         
@@ -288,6 +296,8 @@ class CollectServiceImpl : CollectService{
         walletWaitCollect.tokenSymbol = TokenSymbolKey.MUST_NULL
         val list = waitCollectService.getByBean(walletWaitCollect)
         list.forEach loop@{
+            val authority = if (durableTron) TronSubmissionJournal.Authority.scheduled(TronSubmissionJournal.Kind.SWEEP, it.id) else null
+            if (authority != null && tronOutbound.status(authority) != null) return@loop
             val balance = api.accountBalanceSun(it.address)
             val realAmount = balance.toBigDecimal().movePointLeft(TronSpendUnits.SUN_DECIMALS)
             
@@ -300,7 +310,7 @@ class CollectServiceImpl : CollectService{
             }
             if (realAmount < minCollect) {
                 
-                waitCollectService.clearByBean(it)
+                if (authority == null) waitCollectService.clearByBean(it) else waitCollectService.clearById(it.id)
                 return@loop
             }
 
@@ -308,10 +318,22 @@ class CollectServiceImpl : CollectService{
             walletAddress.chainType = ChainType.TRON
             walletAddress.address = it.address
             val walletCode = addressService.findByBean(walletAddress).first().walletCode
-            
-            
+            val destinations = cacheService.getAdminAddress(AddressAdminKey.TRON_COLLECT)
+            if (authority != null) {
+                val destination = destinations.minByOrNull { it.address }?.address ?: throw BizException(ErrorCode.COLLECT_ADDRESS_NOT_FOUND)
+                try {
+                    tronOutbound.submit(authority, it.address, destination, null, balance, null,
+                        { hsmRequest.exportWallet(walletCode, KeyType.PRIVATE) }) { hash ->
+                            walletXservice.saveWithReocord(realAmount, hash, destination, it.address, WithType.COLLECT, ChainType.TRON, "")
+                            waitCollectService.clearById(it.id)
+                        }
+                } catch (e: BizException) {
+                    tronLog.warn("Durable TRON native sweep row {} needs review: {}", it.id, e.msg)
+                }
+                return@loop
+            }
             val privateKey = hsmRequest.exportWallet(walletCode, KeyType.PRIVATE)
-            val waitCollectAddr = cacheService.getAdminAddress(AddressAdminKey.TRON_COLLECT).random().address
+            val waitCollectAddr = destinations.random().address
             val node = api.easyTransferByPrivate(privateKey, waitCollectAddr, balance)
             val txid = node["transaction"]["txID"].textValue()
             
@@ -340,11 +362,13 @@ class CollectServiceImpl : CollectService{
             val walletWaitCollect = WaitCollect()
             walletWaitCollect.chainType = ChainType.TRON
             walletWaitCollect.tokenSymbol = token.tokenSymbol
-            val ready = waitCollectService.getByBean(walletWaitCollect).filter { it.sendFee == 1 }
+            val ready = waitCollectService.getByBean(walletWaitCollect).filter { it.sendFee == 1 }.map { row ->
+                row to if (durableTron) TronSubmissionJournal.Authority.scheduled(TronSubmissionJournal.Kind.SWEEP, row.id) else null
+            }.filter { (_, authority) -> authority == null || tronOutbound.status(authority) == null }
             if (ready.isEmpty()) return@forEach
             val fee = TronSpendUnits.contractFeeLimit(token.gasLimit)
             val decimals = api.contractDecimals(token.tokenAddress)
-            ready.forEach {
+            ready.forEach row@{ (it, authority) ->
                 val units = api.contractBalanceUnits(token.tokenAddress, it.address)
                 val realAmount = units.toBigDecimal().movePointLeft(decimals)
                 val balance = TronSpendUnits.token(realAmount, decimals)
@@ -352,10 +376,22 @@ class CollectServiceImpl : CollectService{
                 walletAddress.chainType = ChainType.TRON
                 walletAddress.address = it.address
                 val walletCode = addressService.findByBean(walletAddress).first().walletCode
-                
+                val destinations = cacheService.getAdminAddress(AddressAdminKey.TRON_COLLECT)
+                if (authority != null) {
+                    val destination = destinations.minByOrNull { it.address }?.address ?: throw BizException(ErrorCode.COLLECT_ADDRESS_NOT_FOUND)
+                    try {
+                        tronOutbound.submit(authority, it.address, destination, token.tokenAddress, balance, fee,
+                            { hsmRequest.exportWallet(walletCode, KeyType.PRIVATE) }) { hash ->
+                                walletXservice.saveWithReocord(realAmount, hash, destination, it.address, WithType.COLLECT, ChainType.TRON, token.tokenSymbol)
+                                waitCollectService.clearById(it.id)
+                            }
+                    } catch (e: BizException) {
+                        tronLog.warn("Durable TRON token sweep row {} needs review: {}", it.id, e.msg)
+                    }
+                    return@row
+                }
                 val privateKey = hsmRequest.exportWallet(walletCode, KeyType.PRIVATE)
-                val waitCollectAddr =
-                    cacheService.getAdminAddress(AddressAdminKey.TRON_COLLECT).random().address
+                val waitCollectAddr = destinations.random().address
 
                 val res = api.easyTransferContractByPrivate(
                     privateKey,

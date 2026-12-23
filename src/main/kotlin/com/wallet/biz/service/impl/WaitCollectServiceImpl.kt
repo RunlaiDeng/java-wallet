@@ -19,6 +19,10 @@ class WaitCollectServiceImpl: WaitCollectService {
         waitCollectRepository.deleteAll(list)
     }
 
+    override fun clearById(id: Long) {
+        waitCollectRepository.deleteById(id)
+    }
+
     override fun getByBean(waitCollect: WaitCollect): List<WaitCollect> {
         var pre = QWaitCollect.waitCollect.id.isNotNull
         if (waitCollect.address != null)

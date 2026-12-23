@@ -7,5 +7,6 @@ interface WaitCollectService {
 
     fun save(waitCollect:WaitCollect): WaitCollect
     fun clearByBean(waitCollect: WaitCollect)
+    fun clearById(id: Long)
     fun getByBean(waitCollect: WaitCollect): List<WaitCollect>
 }

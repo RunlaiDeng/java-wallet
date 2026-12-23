@@ -71,22 +71,28 @@ internal class OutboundLedger(
                 "$SELECT WHERE actor_scope=? AND network_ref=? AND idempotency_key=? FOR UPDATE",
                 rowMapper, actor.bytes(), network.bytes(), key.bytes()
             ).singleOrNull() ?: error("No request found after opening outbound intent")
-            if (row.intent.purpose != purpose || row.fingerprint != fingerprint) {
-                throw Conflict("This idempotency key already has a different intent")
-            }
-            row.intent
+            row.requireExact(purpose, fingerprint)
         }
     }
 
     fun find(id: String): Intent? =
         jdbc.query("$SELECT WHERE intent_id=?", rowMapper, id).singleOrNull()?.intent
 
-    fun findScoped(actor: String, network: String, key: String): Intent? {
+    fun findScoped(actor: String, network: String, key: String): Intent? =
+        scopedRow(actor, network, key)?.intent
+
+    /** Early replay may be resolved without creating a request, taking a lane or touching RPC balances. */
+    fun findExact(actor: String, network: String, key: String, purpose: Purpose, fingerprint: String): Intent? {
+        require(fingerprint.matches(hashPattern))
+        return scopedRow(actor, network, key)?.requireExact(purpose, fingerprint)
+    }
+
+    private fun scopedRow(actor: String, network: String, key: String): Row? {
         require(actor.matches(scopePattern) && network.matches(networkPattern) && key.matches(scopePattern))
         return jdbc.query(
             "$SELECT WHERE actor_scope=? AND network_ref=? AND idempotency_key=?",
             rowMapper, actor.bytes(), network.bytes(), key.bytes()
-        ).singleOrNull()?.intent
+        ).singleOrNull()
     }
 
     /** All resources are claimed as one transaction. Competing rows cannot each acquire a portion. */
@@ -308,7 +314,13 @@ internal class OutboundLedger(
         override fun compareTo(other: Key): Int = compareValuesBy(this, other, Key::network, Key::kind, Key::coordinate)
     }
 
-    private data class Row(val intent: Intent, val fingerprint: String)
+    private data class Row(val intent: Intent, val fingerprint: String) {
+        fun requireExact(purpose: Purpose, expected: String): Intent {
+            if (intent.purpose != purpose || fingerprint != expected)
+                throw Conflict("This idempotency key already has a different intent")
+            return intent
+        }
+    }
 
     private companion object {
         const val SELECT = "SELECT intent_id, network_ref, purpose, phase, tx_ref, block_ref, fingerprint FROM wallet_outbound_intent"

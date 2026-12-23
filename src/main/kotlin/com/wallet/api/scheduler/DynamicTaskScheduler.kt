@@ -37,7 +37,10 @@ class DynamicTaskScheduler(
             SysConfigKey.SCHEDULER_CHAIN_SYNC_MS,
             SysConfigKey.SCHEDULER_CHAIN_SYNC_ENABLED
         ) {
-            synService.synETH(); synService.synOMNI(); synService.synTRX(); synService.synImportAddress()
+            runSyncStage("Ethereum", synService::synETH)
+            runSyncStage("Omni", synService::synOMNI)
+            runSyncStage("TRON", synService::synTRX)
+            runSyncStage("address import", synService::synImportAddress)
         }
         register("sweep", SysConfigKey.SCHEDULER_SWEEP_MS, SysConfigKey.SCHEDULER_SWEEP_ENABLED) {
             collectService.collectETH(); collectService.collectOMNI(); collectService.collectTRX(); collectService.collectTRC(); collectService.collectERC()
@@ -50,6 +53,18 @@ class DynamicTaskScheduler(
     @PreDestroy
     fun stop() {
         scheduler.shutdown()
+    }
+
+    private fun runSyncStage(name: String, task: () -> Unit) {
+        try {
+            task()
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw e
+        } catch (e: Exception) {
+            // A disabled/misconfigured or unavailable node must not skip unrelated sync stages.
+            log.error("wallet chain synchronization stage {} failed ({})", name, e.javaClass.simpleName)
+        }
     }
 
     private fun register(name: String, intervalKey: SysConfigKey, enabledKey: SysConfigKey, task: () -> Unit) {

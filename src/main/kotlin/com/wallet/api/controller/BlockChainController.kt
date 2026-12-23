@@ -67,7 +67,10 @@ class BlockChainController {
     }
 
     @GetMapping("calculation_fee")
-    @Operation(summary = "计算手续费数量")
+    @Operation(
+        summary = "计算手续费数量",
+        description = "按指定参数估算。Ethereum 输入每单位 gas 的 gwei 和正数 gasLimit，返回 wei；Bitcoin 仍返回 BTC。"
+    )
     fun calculationFee(
         @RequestParam gas: Int,
         @RequestParam(required = false) gasLimit: Long?,

@@ -11,6 +11,8 @@ import com.wallet.biz.outbound.EvmIntentStatus
 import com.wallet.biz.outbound.EvmOutboundGateway
 import com.wallet.biz.outbound.EvmReceiptObservation
 import com.wallet.biz.outbound.EvmReceiptService
+import com.wallet.biz.outbound.TronDurableGateway
+import com.wallet.biz.outbound.TronSubmissionStatus
 import com.wallet.entity.domain.Deposit
 import com.wallet.entity.domain.User
 import jakarta.servlet.http.HttpServletResponse
@@ -92,6 +94,22 @@ class WalletController {
     ): TokenResponse<EvmReceiptObservation> {
         response.setHeader("Cache-Control", "no-store")
         return TokenResponse(evmReceipts.observeWithdrawal(caller?.id, singleKey(idempotencyKey)))
+    }
+
+    @Autowired
+    lateinit var tronOutbound: TronDurableGateway
+
+    @GetMapping("send_status_tron")
+    @Operation(summary = "Read the authenticated operator's recorded TRON attempt; no node or funds operation")
+    fun sendStatusTron(
+        @RequestAttribute(name = "user", required = false) caller: User?,
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: List<String>?,
+        response: HttpServletResponse
+    ): TokenResponse<TronSubmissionStatus> {
+        response.setHeader("Cache-Control", "no-store")
+        val state = tronOutbound.withdrawalStatus(caller?.id, singleKey(idempotencyKey))
+            ?: throw BizException(ErrorCode.ERROR_PARAM.code, "No durable TRON intent found")
+        return TokenResponse(state)
     }
 
     private fun singleKey(keys: List<String>?): String? {
@@ -183,7 +201,10 @@ class WalletController {
     }
 
     @GetMapping("check_tx_status")
-    @Operation(summary = "检查交易状态")
+    @Operation(
+        summary = "检查交易状态",
+        description = "仅 Ethereum 匹配的已打包成功回执返回 true；false 不代表交易最终失败或结算"
+    )
     fun checkTxStatus(@RequestParam hash: String, @RequestParam chain: String): TokenResponse<Boolean> {
         val status = walletXService.checkTxStatus(hash, chain)
         return TokenResponse(status)

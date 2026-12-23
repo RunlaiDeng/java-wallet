@@ -55,6 +55,8 @@ wallet:
     auto-create-hot-addresses: ${WALLET_AUTO_CREATE_HOT_ADDRESSES:false}
     withdraw-enabled: ${WALLET_WITHDRAW_ENABLED:false}
     durable-evm: ${WALLET_DURABLE_EVM_ENABLED:false}
+    durable-tron: ${WALLET_DURABLE_TRON_ENABLED:false}
+    tron-genesis-block-id: ${TRON_GENESIS_BLOCK_ID:}
     evm-receipt-observation: ${WALLET_EVM_RECEIPT_OBSERVATION_ENABLED:false}
     evm-receipt-confirmation-target: ${WALLET_EVM_RECEIPT_CONFIRMATION_TARGET:12}
     withdraw-policy-admin-user-ids: ${WALLET_WITHDRAW_POLICY_ADMIN_USER_IDS:}

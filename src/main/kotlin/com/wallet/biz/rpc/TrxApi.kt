@@ -25,7 +25,7 @@ class TrxApi(val url: String, val restTemplate: RestTemplate) {
     ): JsonNode {
         val res = createTransaction(toAddress, fromAddress, amount)
         val signedTransaction = signTransactionLocally(res, privateKey)
-        return broadcastTransaction(signedTransaction)
+        return submitLegacy(signedTransaction)
     }
 
     fun easyTransferContractByPrivate(
@@ -38,11 +38,44 @@ class TrxApi(val url: String, val restTemplate: RestTemplate) {
     ): JsonNode {
         val res = contractTransfer(contractAddress, fromAddress, toAddress, amount, feeLimit)
         val signedTransaction = signTransactionLocally(res["transaction"], privateKey)
-        return broadcastTransaction(signedTransaction)
+        return submitLegacy(signedTransaction)
     }
 
+    // Existing non-durable deployments retain their configured legacy path.
+    private fun submitLegacy(signedTransaction: JsonNode): JsonNode =
+        post("$url/wallet/broadcasttransaction", signedTransaction)
+
+    /** A FullNode acknowledgement is not inclusion, execution or payment finality. */
     fun broadcastTransaction(signedTransaction: JsonNode): JsonNode {
-        return post("$url/wallet/broadcasttransaction", signedTransaction)
+        val expected = transactionId(signedTransaction.get("txID")) ?: throw unavailable("Missing attempted TRON transaction ID")
+        return post("$url/wallet/broadcasttransaction", signedTransaction).also { requireAcknowledgement(it, expected) }
+    }
+
+    internal fun broadcastPreparedHex(signedHex: String, expected: String): String {
+        val verified = transactionId(expected) ?: throw unavailable("Missing attempted TRON transaction ID")
+        val response = post("$url/wallet/broadcasthex", mapOf("transaction" to signedHex))
+        return requireAcknowledgement(response, verified)
+    }
+
+    private fun requireAcknowledgement(response: JsonNode, expected: String): String {
+        val accepted = response.get("result")
+        val code = response.get("code")
+        if (!response.isObject || response.has("Error") || accepted?.isBoolean != true || !accepted.asBoolean() ||
+            (code != null && (!code.isString || code.asString() != "SUCCESS")) ||
+            transactionId(response.get("txid")) != expected) {
+            throw unavailable("TRON node did not acknowledge the attempted transaction")
+        }
+        return expected
+    }
+
+    private fun transactionId(value: JsonNode?): String? =
+        if (value?.isString == true) transactionId(value.asString()) else null
+
+    private fun transactionId(value: String): String? =
+        value.takeIf { it.length == 64 && HASH.matches(it) }?.lowercase()
+
+    private companion object {
+        val HASH = Regex("[a-fA-F0-9]{64}")
     }
 
     /**
@@ -142,10 +175,32 @@ class TrxApi(val url: String, val restTemplate: RestTemplate) {
         return get("$url/wallet/getnowblock")
     }
 
+    internal fun observeTokenCredit(id: String, height: Long, token: String, sender: String, recipient: String): BigInteger {
+        val expected = transactionId(id) ?: throw TronObservedTokenCredit.unavailable()
+        val reply = try {
+            post("$url/wallet/gettransactioninfobyid", mapOf("value" to expected))
+        } catch (_: Exception) {
+            throw TronObservedTokenCredit.unavailable()
+        }
+        return TronObservedTokenCredit.units(reply, expected, height, token, sender, recipient)
+    }
+
     fun createTransaction(toAddress: String, ownerAddress: String, amount: Long): JsonNode {
         val map =
             hashMapOf("to_address" to toAddress, "owner_address" to ownerAddress, "amount" to amount, "visible" to true)
         return post("$url/wallet/createtransaction", map)
+    }
+
+    internal fun triggerTokenDraft(contract: String, source: String, arguments: String, feeLimit: Long): JsonNode {
+        val body = mapOf("contract_address" to contract, "owner_address" to source,
+            "function_selector" to "transfer(address,uint256)", "parameter" to arguments,
+            "fee_limit" to feeLimit, "call_value" to 0, "visible" to true)
+        val reply = post("$url/wallet/triggersmartcontract", body)
+        val ok = reply.get("result")?.get("result")
+        val draft = reply.get("transaction")
+        if (ok?.isBoolean != true || !ok.asBoolean() || draft?.isObject != true || reply.has("Error"))
+            throw unavailable("TRON node could not prepare the reviewed token payment")
+        return draft
     }
 
     fun contractTransfer(

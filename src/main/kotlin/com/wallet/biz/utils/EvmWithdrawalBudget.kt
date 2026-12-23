@@ -28,11 +28,20 @@ internal object EvmWithdrawalBudget {
         amount: BigDecimal?, tokenDecimals: Int, tokenBalance: BigInteger,
         nativeBalanceWei: BigInteger, gasPriceGwei: Int, gasLimit: Long
     ): BigInteger {
-        val amountUnits = positiveUnits(amount, tokenDecimals)
+        val amountUnits = tokenUnits(amount, tokenDecimals)
+        requireTokenBalances(amountUnits, tokenBalance, nativeBalanceWei, gasPriceGwei, gasLimit)
+        return amountUnits
+    }
+
+    internal fun tokenUnits(amount: BigDecimal?, decimals: Int): BigInteger = positiveUnits(amount, decimals)
+
+    internal fun requireTokenBalances(
+        amountUnits: BigInteger, tokenBalance: BigInteger, nativeBalanceWei: BigInteger, gasPriceGwei: Int, gasLimit: Long
+    ) {
+        if (amountUnits.signum() <= 0 || amountUnits.bitLength() > 256) throw invalid("Token amount is invalid")
         val feeWei = maximumFeeWei(gasPriceGwei, gasLimit)
         requireBalance(tokenBalance, amountUnits, "Insufficient token balance")
         requireBalance(nativeBalanceWei, feeWei, "Insufficient native balance for maximum fee")
-        return amountUnits
     }
 
     private fun positiveUnits(amount: BigDecimal?, decimals: Int): BigInteger {

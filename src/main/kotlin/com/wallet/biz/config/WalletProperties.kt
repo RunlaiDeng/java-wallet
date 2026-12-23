@@ -22,6 +22,8 @@ data class WalletProperties(
         var keyExportEnabled: Boolean = false,
         var withdrawPolicyAdminUserIds: Set<Long> = emptySet(),
         var durableEvm: Boolean = false,
+        var durableTron: Boolean = false,
+        var tronGenesisBlockId: String = "",
         var evmReceiptObservation: Boolean = false,
         var evmReceiptConfirmationTarget: Int = 12
     )

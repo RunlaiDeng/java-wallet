@@ -7,7 +7,10 @@ import com.wallet.biz.domain.vo.TransactionVo
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.domain.po.CalculationFeePo
 import com.wallet.biz.domain.vo.GetRecommendFeeVo
+import com.wallet.biz.rpc.EvmObservedExecutionFee
+import com.wallet.biz.rpc.Erc20ObservedDetail
 import com.wallet.biz.rpc.RpcClient
+import com.wallet.biz.rpc.UtxoScriptRecipient
 import com.wallet.biz.utils.ETHUtils
 import com.wallet.biz.utils.OMNIUtils
 import com.wallet.biz.xservice.BlockChainXService
@@ -47,7 +50,7 @@ open class BlockChainXServiceImpl : BlockChainXService, LogService() {
                                     val vin = sendTransaction.vOut()[it.vout()]
                                     fromValue += vin.value()
                                     val btcScript = BTCScript()
-                                    btcScript.address = vin.scriptPubKey().addresses()?.firstOrNull()
+                                    btcScript.address = UtxoScriptRecipient.single(vin.scriptPubKey())
                                     btcScript.value = vin.value()
                                     btcScript
                                 } else {
@@ -57,7 +60,7 @@ open class BlockChainXServiceImpl : BlockChainXService, LogService() {
                             vo.to = transaction.vOut().map {
                                 toValue += it.value()
                                 val btcScript = BTCScript()
-                                btcScript.address = it.scriptPubKey().addresses()?.firstOrNull()
+                                btcScript.address = UtxoScriptRecipient.single(it.scriptPubKey())
                                 btcScript.value = it.value()
                                 btcScript
                             }
@@ -82,27 +85,18 @@ open class BlockChainXServiceImpl : BlockChainXService, LogService() {
                         log("获得${ChainType.ETHEREUM} RPC")
                         val rpc = rpcClient.ethRpc()
                         val transaction = rpc.ethGetTransactionByHash(getTransactionByHashPo.hash).send().result
+                        vo.fee = null
                         if (getTransactionByHashPo.tokenAddress == null) {
                             log("tokenAddress参数为空，将查询以太坊的交易")
                             vo.txid = transaction.hash
                             vo.from = transaction.from
                             vo.to = transaction.to
                             vo.value = transaction.value.toBigDecimal().divide(BigDecimal.TEN.pow(18))
-                            vo.fee =
-                                (transaction.gas * transaction.gasPrice).toBigDecimal().divide(BigDecimal.TEN.pow(18))
+                            vo.fee = EvmObservedExecutionFee.read(rpc, getTransactionByHashPo.hash, transaction)
                         } else {
-                            if (transaction.to == getTransactionByHashPo.tokenAddress) {
-                                log("tokenAddress参数有值，将查询以太坊代币的交易")
-                                val decimals = ethUtils.getETHContractDecimals(transaction.to)
-                                vo.from = transaction.from
-                                val input = ethUtils.decodeTransferInput(transaction.input)
-                                vo.pass = input.pass
-                                vo.to = input.to
-                                vo.value = input.value!!.toBigDecimal().divide(BigDecimal.TEN.pow(decimals))
-                                vo.txid = transaction.hash
-                                vo.fee = (transaction.gas * transaction.gasPrice).toBigDecimal()
-                                    .divide(BigDecimal.TEN.pow(18))
-                            }
+                            return listOf(Erc20ObservedDetail.read(
+                                rpc, ethUtils, getTransactionByHashPo.hash, transaction, getTransactionByHashPo.tokenAddress!!
+                            ))
                         }
                         listOf(vo)
                     }
@@ -148,7 +142,7 @@ open class BlockChainXServiceImpl : BlockChainXService, LogService() {
             ChainType.ETHEREUM -> {
                 if (tokenAddress != null) {
                     log("获得以太坊代币余额")
-                    ethUtils.getContractBalance(tokenAddress, address)
+                    ethUtils.getObservedContractBalance(tokenAddress, address)
                 } else {
                     log("获得以太坊余额")
                     ethUtils.getBalance(address)
@@ -193,7 +187,14 @@ open class BlockChainXServiceImpl : BlockChainXService, LogService() {
                 fee.toBigDecimal().divide(BigDecimal.TEN.pow(8))
             }
             ChainType.ETHEREUM -> {
-                BigDecimal(po.gas!! * po.gasLimit!!) * BigDecimal.TEN.pow(9)
+                val gasPriceGwei = po.gas?.takeIf { it >= 0 }
+                    ?: throw BizException(ErrorCode.ERROR_PARAM.code, "gas must be a non-negative price in gwei")
+                val gasLimit = po.gasLimit?.takeIf { it > 0 }
+                    ?: throw BizException(ErrorCode.ERROR_PARAM.code, "gasLimit must be positive")
+                // Preserve the v1 wei result, with no intermediate machine-integer multiplication.
+                BigDecimal.valueOf(gasPriceGwei.toLong())
+                    .multiply(BigDecimal.valueOf(gasLimit))
+                    .multiply(BigDecimal.TEN.pow(9))
             }
             else -> throw BizException(ErrorCode.NOT_SUPPORT)
         }

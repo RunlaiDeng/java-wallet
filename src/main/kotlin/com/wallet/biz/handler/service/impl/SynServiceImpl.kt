@@ -6,19 +6,25 @@ import com.wallet.biz.dict.SysConfigKey
 import com.wallet.biz.domain.PageEntity
 import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.exception.BizException
+import com.wallet.biz.outbound.EvmOutboundFields
+import com.wallet.biz.rpc.EvmScanBlockEnvelope
 import com.wallet.biz.rpc.RpcClient
+import com.wallet.biz.rpc.TronScanBlockEnvelope
+import com.wallet.biz.rpc.TronObservedTokenCredit
+import com.wallet.biz.rpc.UtxoScriptRecipient
+import com.wallet.biz.rpc.UtxoWatchOnlyImport
 import com.wallet.biz.service.*
 import com.wallet.biz.xservice.WalletXService
 import com.wallet.entity.domain.*
 import com.wallet.biz.handler.service.SynService
 import com.wallet.biz.mq.PushComponent
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import com.wallet.biz.cache.CacheService
 import org.consenlabs.tokencore.wallet.model.ChainType
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
 import org.web3j.protocol.core.DefaultBlockParameterNumber
-import org.web3j.protocol.core.methods.response.EthBlock
 import wf.bitcoin.javabitcoindrpcclient.BitcoinJSONRPCClient
 import java.math.BigDecimal
 import org.slf4j.LoggerFactory
@@ -46,12 +52,20 @@ class SynServiceImpl : SynService {
 
         val nodeHeight = omniRpc.blockCount.toLong()
 
-        val scanBackNum = cacheService.getSysConfig(SysConfigKey.BTC_SCAN_BACK).toLongOrNull() ?: 6L
+        if (dbHeight < 0L || nodeHeight < dbHeight) {
+            throw BizException(ErrorCode.API_NETWORK_BUSY.code,
+                "Omni node is behind the saved height or the checkpoint is invalid; retry without rewinding")
+        }
+        val scanBackNum = (cacheService.getSysConfig(SysConfigKey.BTC_SCAN_BACK).toLongOrNull() ?: 6L)
+            .coerceAtLeast(0L)
+        val startScanHeight = minOf(dbHeight, (nodeHeight - scanBackNum).coerceAtLeast(0L))
 
-        val startScanHeight: Long
-        startScanHeight = if (nodeHeight - dbHeight < scanBackNum)
-            nodeHeight - scanBackNum
-        else dbHeight
+        fun saveForwardProgress(height: Long) {
+            // Historical reprocessing is deliberate, but the saved cursor is a high-water mark.
+            if (height <= walletHeight.height) return
+            walletHeight.height = height
+            walletBlockHeightService.save(walletHeight)
+        }
 
         if (startScanHeight < nodeHeight)
             for (scanHeight in (startScanHeight + 1)..nodeHeight) {
@@ -59,10 +73,8 @@ class SynServiceImpl : SynService {
 
                 val map = walletAddressService.findByType(ChainType.BITCOIN)
                     .map { it.address to it }.toMap()
-                walletHeight.height = scanHeight
                 if (map.isEmpty()) {
-
-                    walletBlockHeightService.save(walletHeight)
+                    saveForwardProgress(scanHeight)
                     continue
                 }
                 val walletToken = Token()
@@ -70,31 +82,45 @@ class SynServiceImpl : SynService {
                 val contractMap = walletTokenService.getByBean(walletToken).associateBy { it.tokenAddress }
 
 
-                omniRpc.omniListBlockTransactions(scanHeight).forEach {
-
-                    val tx = omniRpc.omniGetTransaction(it)
-
-                    if (tx.valid != "true") return@forEach
+                val listedIds = omniRpc.omniListBlockTransactions(scanHeight)
+                val listedBlock = if (listedIds.isEmpty()) null else {
+                    canonicalOmniHash(omniRpc.getBlockHash(scanHeight.toInt())) ?: throw unverifiableOmniBlock()
+                }
+                listedIds.forEach { listed ->
+                    val expectedTx = canonicalOmniHash(listed) ?: throw unverifiableOmniBlock()
+                    val tx = omniRpc.omniGetTransaction(expectedTx)
+                    val confirmations = tx.confirmations?.takeIf { it > 0 }?.toLong()
+                        ?: throw unverifiableOmniBlock()
+                    if (canonicalOmniHash(tx.txid) != expectedTx || tx.block?.toLongOrNull() != scanHeight ||
+                        canonicalOmniHash(tx.blockhash) != listedBlock
+                    ) throw unverifiableOmniBlock()
+                    if (tx.valid == "false") return@forEach
+                    if (tx.valid != "true") throw unverifiableOmniBlock()
+                    // A subsequent detail call may see the node one block ahead of our sampled head.
+                    val confirmedAtSample = minOf(confirmations, nodeHeight - scanHeight + 1)
                     val addressInContract =
                         walletXService.checkAddressInContract(contractMap, tx.propertyid.toString())
                     if (addressInContract) {
                         val contract = contractMap.getValue(tx.propertyid.toString())
                         val addressInDb = walletXService.checkAddressInDb(map, tx.referenceaddress)
                         if (addressInDb) {
+                            val amount = tx.amount ?: throw unverifiableOmniBlock()
+                            if (amount.signum() < 0) throw unverifiableOmniBlock()
+                            if (amount.signum() == 0) return@forEach
 
-                            walletAddressTransactionService.getByHash(tx.txid!!)?.let { existingDeposit ->
-                                walletAddressTransactionService.refreshConfirmations(existingDeposit.id, tx.confirmations!!.toLong())
+                            walletAddressTransactionService.getByHash(expectedTx)?.let { existingDeposit ->
+                                walletAddressTransactionService.refreshConfirmations(existingDeposit.id, confirmedAtSample)
                                 return@forEach
                             }
                             val transaction = Deposit()
                             transaction.address = tx.referenceaddress
                             transaction.chainType = contract.chainType
                             transaction.tokenSymbol = contract.tokenSymbol
-                            transaction.hash = tx.txid
-                            transaction.amount = tx.amount
+                            transaction.hash = expectedTx
+                            transaction.amount = amount
                             transaction.isUpload = 0
                             transaction.confirmTime = Date()
-                            transaction.confirmations = tx.confirmations!!.toLong()
+                            transaction.confirmations = confirmedAtSample
                             walletAddressTransactionService.insert(transaction)
 
                             map[tx.referenceaddress]?.let {
@@ -112,11 +138,18 @@ class SynServiceImpl : SynService {
                         }
                     }
                 }
-                walletBlockHeightService.save(walletHeight)
-
+                saveForwardProgress(scanHeight)
             }
 
     }
+
+    private val omniHashPattern = Regex("[a-fA-F0-9]{64}")
+
+    private fun canonicalOmniHash(raw: String?): String? =
+        raw?.takeIf { omniHashPattern.matches(it) }?.lowercase()
+
+    private fun unverifiableOmniBlock() =
+        BizException(ErrorCode.API_NETWORK_BUSY.code, "Omni transaction could not be matched to this block; retry this height")
 
     override fun synETH() {
 
@@ -128,15 +161,27 @@ class SynServiceImpl : SynService {
             ?: throw  BizException(ErrorCode.DB_WALLET_HEIGHT_MUST_HAVE)
         val dbHeight = walletHeight.height
 
-        val nodeHeight = ethRpc.ethBlockNumber().send().blockNumber.toLong()
-
-        val scanBackNum = cacheService.getSysConfig(SysConfigKey.ETH_SCAN_BACK).toLongOrNull() ?: 12L
-
-        val startScanHeight: Long
+        val nodeHeight = try {
+            val response = ethRpc.handleError(ethRpc.ethBlockNumber().send())
+            EvmOutboundFields.quantity(response.result).longValueExact()
+        } catch (_: Exception) {
+            throw BizException(ErrorCode.API_NETWORK_BUSY.code, "Ethereum node height is unavailable; retry without rewinding")
+        }
+        if (dbHeight < 0L || nodeHeight < dbHeight) {
+            throw BizException(ErrorCode.API_NETWORK_BUSY.code,
+                "Ethereum node is behind the saved height or the checkpoint is invalid; retry without rewinding")
+        }
         if (dbHeight == nodeHeight) return
-        startScanHeight = if (nodeHeight - dbHeight < scanBackNum)
-            nodeHeight - scanBackNum
-        else dbHeight
+        val scanBackNum = (cacheService.getSysConfig(SysConfigKey.ETH_SCAN_BACK).toLongOrNull() ?: 12L)
+            .coerceAtLeast(0L)
+        val startScanHeight = minOf(dbHeight, (nodeHeight - scanBackNum).coerceAtLeast(0L))
+
+        fun saveForwardProgress(height: Long) {
+            // Backscan refreshes observations, not the persisted progress of the forward scan.
+            if (height <= walletHeight.height) return
+            walletHeight.height = height
+            walletBlockHeightService.save(walletHeight)
+        }
         if (startScanHeight < nodeHeight)
             for (scanHeight in (startScanHeight + 1)..nodeHeight) {
 
@@ -147,24 +192,19 @@ class SynServiceImpl : SynService {
                 walletToken.chainType = ChainType.ETHEREUM
 
                 val contractMap = walletTokenService.getByBean(walletToken).associateBy { it.tokenAddress }
-                walletHeight.height = scanHeight
                 if (map.isEmpty()) {
-                    walletBlockHeightService.save(walletHeight)
+                    saveForwardProgress(scanHeight)
                     continue
                 }
 
                 val ethBlock = ethRpc.ethGetBlockByNumber(
                     DefaultBlockParameterNumber(scanHeight), true
                 ).send()
-
-                ethBlock.block.transactions.forEach {
-                    if (it is EthBlock.TransactionObject) {
-                        walletXService.synEthByTransaction(it, map, contractMap, confirmations)
-
-                    }
+                EvmScanBlockEnvelope.transactions(ethBlock, scanHeight).forEach {
+                    walletXService.synEthByTransaction(it, map, contractMap, confirmations)
                 }
 
-                walletBlockHeightService.save(walletHeight)
+                saveForwardProgress(scanHeight)
             }
 
     }
@@ -214,9 +254,7 @@ class SynServiceImpl : SynService {
                     }
                     val amountMap = HashMap<String, BigDecimal>()
                     tx.vOut()!!.forEach loop@{ vout ->
-                        if (vout.scriptPubKey() == null) return@loop
-                        if (vout.scriptPubKey().addresses() == null) return@loop
-                        val addr = vout.scriptPubKey().addresses().first()
+                        val addr = UtxoScriptRecipient.single(vout.scriptPubKey()) ?: return@loop
 
                         val addressInDb = walletXService.checkAddressInDb(map, addr)
                         if (addressInDb) {
@@ -284,7 +322,7 @@ class SynServiceImpl : SynService {
             ?: throw  BizException(ErrorCode.DB_WALLET_HEIGHT_MUST_HAVE)
         val dbHeight = walletHeight.height
 
-        val nodeHeight = api.getNowBlock()["block_header"]["raw_data"]["number"].longValue()
+        val nodeHeight = TronScanBlockEnvelope.height(api.getNowBlock())
 
         val scanBackNum = cacheService.getSysConfig(SysConfigKey.TRX_SCAN_BACK).toLongOrNull() ?: 6L
 
@@ -294,16 +332,13 @@ class SynServiceImpl : SynService {
         if (startScanHeight < nodeHeight)
             for (scanHeight in (startScanHeight + 1)..nodeHeight) {
                 val diffHeight = nodeHeight - scanHeight
-                walletHeight.height = scanHeight
                 val map = walletAddressService.findByType(ChainType.TRON)
                     .map { it.address to it }.toMap()
 
                 val walletToken = Token()
                 walletToken.chainType = ChainType.TRON
                 val contractMap = walletTokenService.getByBean(walletToken).associateBy { it.tokenAddress }
-                val block = api.getBlockByNum(scanHeight)
-                val transactions = block["transactions"]
-                transactions?.let {
+                TronScanBlockEnvelope.transactions(api.getBlockByNum(scanHeight), scanHeight).let {
                     it.forEach forTransaction@{
                         val txid = it["txID"].textValue()
                         val contractRet = it["ret"]?.get(0)?.get("contractRet")?.asText() ?: "FAIL"
@@ -318,11 +353,13 @@ class SynServiceImpl : SynService {
                         it["raw_data"]["contract"].forEach forContract@{
                             when (it["type"].textValue()) {
                                 "TransferContract" -> {
-                                    val amount = it["parameter"]["value"]["amount"].longValue()
-//                                val from = it["parameter"]["owner_address"].textValue()
-                                    val to = it["parameter"]["value"]["to_address"].textValue()
+                                    val payment = it.path("parameter").path("value")
+                                    val to = payment.path("to_address").takeIf { field -> field.isString }
+                                        ?.asString()?.takeIf { address -> address.isNotBlank() }
+                                        ?: throw invalidTronDeposit()
                                     val addressInDb = walletXService.checkAddressInDb(map, to)
                                     if (addressInDb) {
+                                        val amount = exactNativeTronAmount(payment.path("amount"))
 
                                         walletAddressTransactionService.getByHash(txid)?.let { tx ->
 
@@ -330,8 +367,7 @@ class SynServiceImpl : SynService {
                                             return@forContract
                                         }
                                         val transaction = Deposit()
-                                        transaction.amount =
-                                            BigDecimal(amount).divide(BigDecimal("1000000"))
+                                        transaction.amount = amount
                                         transaction.isUpload = 0
                                         transaction.hash = txid
                                         transaction.address = to
@@ -368,20 +404,38 @@ class SynServiceImpl : SynService {
                                             val addressInDb = walletXService.checkAddressInDb(map, input.to)
                                             if (addressInDb) {
 
-                                                walletAddressTransactionService.getByHash(txid)?.let { tx ->
-
-                                                    walletAddressTransactionService.refreshConfirmations(tx.id, diffHeight)
+                                                val sender = it.path("parameter").path("value").path("owner_address")
+                                                    .takeIf { field -> field.isString }?.asString()
+                                                    ?: throw TronObservedTokenCredit.unavailable()
+                                                val recipient = input.to ?: throw TronObservedTokenCredit.unavailable()
+                                                val units = api.observeTokenCredit(
+                                                    txid, scanHeight, contractAddress, sender, recipient)
+                                                if (units.signum() == 0) return@forContract
+                                                val decimals = api.contractDecimals(contractAddress)
+                                                val amount = units.toBigDecimal().movePointLeft(decimals)
+                                                val symbol = contract.tokenSymbol?.takeIf { name -> name.isNotBlank() }
+                                                    ?: throw TronObservedTokenCredit.unavailable()
+                                                val existing = walletAddressTransactionService.findByEntity(PageEntity(Deposit().apply {
+                                                    hash = txid
+                                                    chainType = ChainType.TRON
+                                                    address = recipient
+                                                    tokenSymbol = symbol
+                                                }).apply { size = 2 })
+                                                if (existing.totalElements > 1L) throw TronObservedTokenCredit.unavailable()
+                                                existing.content.firstOrNull()?.let { earlier ->
+                                                    if (earlier.amount?.compareTo(amount) != 0) {
+                                                        throw BizException(ErrorCode.API_NETWORK_BUSY.code,
+                                                            "Previously recorded TRC-20 amount disagrees with its receipt")
+                                                    }
+                                                    walletAddressTransactionService.refreshConfirmations(earlier.id, diffHeight)
                                                     return@forContract
                                                 }
-                                                val decimals = api.contractDecimals(contractAddress)
-                                                val amount =
-                                                    input.value!!.toBigDecimal().divide(BigDecimal.TEN.pow(decimals))
                                                 val transaction = Deposit()
                                                 transaction.chainType = ChainType.TRON
-                                                transaction.address = input.to!!
+                                                transaction.address = recipient
                                                 transaction.amount = amount
                                                 transaction.confirmTime = Date()
-                                                transaction.tokenSymbol = contract.tokenSymbol
+                                                transaction.tokenSymbol = symbol
                                                 transaction.isUpload = 0
                                                 transaction.hash = txid
                                                 transaction.confirmations = diffHeight
@@ -409,28 +463,38 @@ class SynServiceImpl : SynService {
                         }
                     }
                 }
+                walletHeight.height = scanHeight
                 walletBlockHeightService.save(walletHeight)
             }
     }
 
+    private fun exactNativeTronAmount(field: JsonNode): BigDecimal {
+        val units = field.takeIf { it.isIntegralNumber }?.bigIntegerValue()
+        if (units == null || units.signum() <= 0 || units.bitLength() > 63) throw invalidTronDeposit()
+        return units.toBigDecimal().movePointLeft(6)
+    }
+
+    private fun invalidTronDeposit() =
+        BizException(ErrorCode.API_NETWORK_BUSY.code, "Invalid native TRON deposit fields; retry this block")
+
     override fun synImportAddress() {
-        val executor = Executors.newFixedThreadPool(10)
         val list = walletWaitImportService.findAll()
+        if (list.isEmpty()) return
+        val executor = Executors.newFixedThreadPool(10)
         try {
-            list.forEach {
+            list.forEach { row ->
                 executor.execute {
                     try {
-                        when (it.chainType) {
-                            ChainType.BITCOIN -> importAddress(rpcClient.omniRpc(), it.address, false)
-                            ChainType.LITECOIN -> importAddress(rpcClient.ltcRpc(), it.address, false)
-                            ChainType.BITCOINSV -> importAddress(rpcClient.bsvRpc(), it.address, false)
-                            ChainType.DOGECOIN -> importAddress(rpcClient.dogeRpc(), it.address, false)
-                            ChainType.BITCOINCASH -> importAddress(rpcClient.bchRpc(), it.address, false)
-                            ChainType.DASH -> importAddress(rpcClient.dashRpc(), it.address, false)
-                        }
-                        walletWaitImportService.deleteById(it.id)
+                        val id = checkNotNull(row.id)
+                        val chain = checkNotNull(row.chainType)
+                        val address = checkNotNull(row.address)
+                        check(chain.isNotBlank() && address.isNotBlank())
+                        UtxoWatchOnlyImport.requireAcknowledged(rpcClient.bitcoinStyleRpc(chain), address)
+                        walletWaitImportService.deleteById(id)
                     } catch (e: Exception) {
-                        logger.error("Failed to import address ${it.address} for ${it.chainType}: ${e.message}")
+                        // Keep the pending row, but never log RPC bodies, auth, or the address.
+                        logger.warn("Watch-only address import still pending for row {} ({})",
+                            row.id, e.javaClass.simpleName)
                     }
                 }
             }
@@ -438,10 +502,6 @@ class SynServiceImpl : SynService {
             executor.shutdown()
             executor.awaitTermination(5, java.util.concurrent.TimeUnit.MINUTES)
         }
-    }
-
-    fun importAddress(rpc: BitcoinJSONRPCClient, address: String, rescan: Boolean) {
-        rpc.importAddress(address, "wallet", rescan)
     }
 
     override fun synDeposit() {

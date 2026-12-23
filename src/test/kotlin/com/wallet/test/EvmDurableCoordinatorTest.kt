@@ -56,6 +56,21 @@ class EvmDurableCoordinatorTest {
     }
 
     @Test
+    fun `an acknowledgment committed during a failed balance check still replays without signing again`() {
+        DurableFixture(temp).use { db ->
+            val authority = EvmSpendAuthority.withdrawal(11, "preflight-race")
+            val replay = db.engine().execute(authority, NETWORK, ACCOUNT, listOf("2"), null,
+                { error("Replay must not read a fresh nonce") }, { error("Replay must not sign") }, {},
+                { error("Replay must not submit") }, preflight = {
+                    assertThat(execute(db.engine(), authority, "2", 7)).isEqualTo(EvmSubmission(digest, false))
+                    throw BizException(512, "The preceding submission used the balance")
+                })
+            assertThat(replay).isEqualTo(EvmSubmission(digest, true))
+            assertThat(db.jdbc.queryForObject("SELECT COUNT(*) FROM wallet_outbound_intent", Int::class.java)).isEqualTo(1)
+        }
+    }
+
+    @Test
     fun `unknown write blocks higher nonce and other purpose while signer crash also leaves no next claim`() {
         DurableFixture(temp).use { db ->
             val actor = EvmSpendAuthority.withdrawal(9, "unknown")

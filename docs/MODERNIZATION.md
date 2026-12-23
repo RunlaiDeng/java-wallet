@@ -16,3 +16,162 @@ Use the [candidate setup](DEPOSIT_DELIVERY.md) to build the checksum-pinned Toke
 The legacy Java 8/CentOS docker installer and the old privileged GitLab runner config have been retired. Do not rerun them from old revisions. The GitLab and GitHub workflows verify builds; no workflow in this upgrade deploys a wallet.
 
 External signer replies are mapped by named fields (signed bytes, transaction ID, witness ID). The old positional construction mixed these fields. The synthetic regression test does not contact a real signer.
+
+
+### Chain synchronization failure isolation
+
+When the chain synchronization job is enabled, its Ethereum, Omni, TRON, and
+address-import stages retain their existing order. A stage that throws a node
+or configuration error is logged with its stage name and exception type;
+later stages still run in that cycle, and the failed stage is eligible again
+on the next normal poll. Shutdown interruption is propagated instead of
+continuing the cycle. This does not add any chains, change the scheduler
+defaults, or make these stages concurrent. RPC timeouts remain necessary to
+bound tasks that do not return.
+
+### Watch-only address import acknowledgment
+
+The optional sync worker retires a pending watch-only import only when its
+configured UTXO endpoint returns a matching legacy JSON-RPC reply with an
+explicit null result and no RPC error. A missing chain or address, an
+unsupported chain, a missed or malformed response, or a node rejection leaves
+the row pending. This check is specific to [legacy `importaddress`](https://bitcoincore.org/en/doc/26.0.0/rpc/wallet/importaddress/);
+it neither adds descriptor-wallet support nor rescans historic blocks.
+
+### Ethereum transaction details: observed execution fee
+
+Ethereum `get_transaction?type=100` reports the observed execution fee in
+native units from a matching mined receipt: gas used times effective gas price.
+For fixed-price transactions with a matching receipt, the declared unit price
+is used only if the receipt has no effective gas price. Pending transactions,
+inconsistent or missing receipts, and unsupported or blob transactions have
+an unknown fee (`null`), not zero and not the transaction's gas limit times
+its advertised price. This is an execution-gas observation, not a finality
+check, an L2 data-fee calculation, or a withdrawal/sweep estimate.
+
+For direct ERC-20 `transfer` details, a token amount and `pass=true` require
+positive matching standard Transfer events in an explicitly successful receipt,
+with decimal precision read at its block. The signed input identifies the
+intended recipient, not the delivered amount. Reverted/pending/inconsistent
+transactions, other contract methods and missing evidence return no token amount
+(`null`, `pass=false`), even if a reverted transaction paid a verifiable gas fee.
+This does not verify finality or cover router/internal transfers.
+
+### Ethereum scan checkpoint
+
+The Ethereum scanner still replays its configured recent block window to
+refresh observations. The saved forward checkpoint no longer moves backward
+during that replay. An unavailable or lagging node leaves it untouched, and a
+failed replay retries without lowering it. Confirmation counting is unchanged.
+This is a single scanner behavior, not a multi-worker lock or reorg repair.
+
+### Ethereum execution status and native deposit retry
+
+The legacy boolean `/wallet/v1/check_tx_status` returns true only when the
+configured Ethereum node reports a mined receipt for the requested hash with
+explicit [success status](https://eips.ethereum.org/EIPS/eip-658). False means
+no success has been verified, including pending or unsupported chains; it
+does not uniquely mean reverted. An RPC error remains an operational error.
+
+The native Ethereum deposit scan requires a positive exact wei quantity and a
+successful receipt matching the scanned transaction and block before crediting.
+A valid zero-wei operation creates neither a native deposit nor a collection
+job. A matching explicit revert is skipped. An unknown native amount, or an
+absent, ambiguous or conflicting receipt for a possible credit, holds the
+checkpoint for retry. This does not change token processing or establish finality.
+
+### Direct ERC-20 deposit receipt evidence
+
+For an already supported direct ERC-20 transfer to a tracked address, the
+scanner checks the successful mined receipt against the scanned transaction
+and block. It credits positive units from matching [ERC-20 Transfer events](https://eips.ethereum.org/EIPS/eip-20)
+for the configured contract, sender and recipient, not the calldata amount.
+Token decimals must be a complete ABI response at that block height. Matching
+reverts and observed transactions with no matching positive event do not
+credit. Missing, ambiguous or inconsistent evidence prevents checkpoint
+advance. Sequential retry refreshes the matching chain, transaction, asset
+and recipient; a conflicting historical amount is not rewritten. This
+does not add routed or internal swaps/transfers, and does not establish
+finality, multi-worker uniqueness, or historical reconciliation.
+
+### Fee calculation units
+
+The existing v1 Ethereum `calculation_fee` route accepts a non-negative
+integer gas price in gwei and a positive gas limit; it returns the exact
+product in wei without machine-integer overflow. An explicit zero gas price
+is preserved, and missing or negative parameters return a parameter error.
+This is arithmetic for the supplied parameters, not a node quote, an
+execution fee, or authorization. The existing Bitcoin result remains in BTC.
+
+### ERC-20 balance queries
+
+The Ethereum token `get_address_balance` route displays a value only after
+the configured node supplies complete ABI words for both `balanceOf` and
+`decimals`. A genuine zero balance and valid zero-decimal tokens still work;
+empty, short, malformed or out-of-range metadata returns balance-unavailable
+rather than an assumed zero or incorrectly scaled amount. This only changes
+the read-only API; it does not change the existing network/block selection,
+withdrawal or sweep paths.
+
+### TRON scanner block envelopes
+
+The TRON poller accepts only a block envelope at the requested numeric
+height before it processes transactions or persists the checkpoint. A
+successful HTTP status alone does not indicate a successful node reply.
+A valid empty Java-Tron block may omit the transaction list: the scanner
+accepts that representation only with the documented empty transaction root.
+Wrong-height, error, malformed or incomplete replies keep the current height
+retryable. These are structural checks on the configured FullNode response,
+not independent transaction-root recomputation or finality verification.
+
+### TRON native deposit amount units
+
+For a native transfer to a tracked address, the scanner accepts only a
+positive integral SUN amount in Java-Tron's signed 64-bit transfer range.
+It stores the exact base-unit conversion, not a narrowed, truncated or
+defaulted number. Invalid amount or unreadable recipient evidence keeps
+the block retryable; an unrelated recipient does not require its amount to
+be parsed. This is not a change to TRC-20 receipt handling or settlement.
+
+### Direct TRC-20 deposit receipt evidence
+
+For an already supported direct TRC-20 transfer to this wallet, the
+configured FullNode's matching transaction and block-height receipt must
+explicitly report successful execution. The scanner uses the amount from a
+single matching standard Transfer event for the configured contract, sender
+and recipient, not calldata. A complete matching receipt with explicit
+false return and no logs, or a confirmed list with no matching event, does
+not create credit. Missing or ambiguous evidence leaves the block retryable.
+Exact sequential replay only refreshes the same recorded amount; conflicts
+need reconciliation and are not rewritten. This does not add support for
+routers or multi-event deposits, independently verify finality, or claim
+historical metadata or multi-worker uniqueness.
+
+### Omni checkpoint and replay
+
+Omni's configured history window still rechecks recent blocks. A scanner
+run saves only newly processed heights strictly above its current high-water
+mark; a failing historical replay cannot lower the saved progress. A node
+behind that checkpoint leaves it untouched until the node catches up, and
+a young chain does not query negative heights. This is not automatic reorg
+reconciliation or a multi-worker database locking guarantee.
+
+### Omni transaction and block correlation
+
+Omni scans only use a detail reply when its transaction ID and containing
+block match the listed result and the configured node's block hash at the
+scanned height. An explicit invalid result is skipped; missing validity,
+unexpected identity, or lack of confirmed evidence keeps the height
+retryable. Positive amounts keep their exact decimal representation.
+Confirmation counts do not exceed the tip sampled for that scan. This
+does not independently prove the node's canonical chain or finality.
+
+### Ethereum scan block identity
+
+With active tracked addresses, Ethereum block scanning checks the requested
+numeric height and returned block hash, and checks the entire full
+transaction list for matching block identity before writing any deposit. A
+hash-only list, missing list, duplicate or conflicting transaction cannot
+silently advance scanning. A valid explicit empty list remains acceptable.
+This validates configured provider data shape and identity, not an independent
+transaction-root calculation, canonical-chain attestation or finality.

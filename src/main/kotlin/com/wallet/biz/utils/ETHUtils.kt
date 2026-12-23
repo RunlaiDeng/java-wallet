@@ -3,6 +3,7 @@ package com.wallet.biz.utils
 import com.wallet.biz.domain.DecodedTransferInput
 import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.exception.BizException
+import com.wallet.biz.outbound.EvmOutboundFields
 import com.wallet.biz.rpc.EthRpc
 import com.wallet.biz.rpc.RpcClient
 import org.springframework.beans.factory.annotation.Autowired
@@ -14,7 +15,9 @@ import org.web3j.abi.datatypes.Bool
 import org.web3j.abi.datatypes.Function
 import org.web3j.abi.datatypes.Type
 import org.web3j.abi.datatypes.generated.Uint256
+import org.web3j.protocol.core.DefaultBlockParameter
 import org.web3j.protocol.core.DefaultBlockParameterName
+import org.web3j.protocol.core.DefaultBlockParameterNumber
 import org.web3j.protocol.core.methods.request.Transaction
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -40,12 +43,15 @@ class ETHUtils {
         return FunctionEncoder.encode(function)
     }
 
-    private fun ethCall(functionName: String, contractAddress: String, params: List<Type<*>>, rpc: EthRpc = rpcClient.ethRpc()): String? {
+    private fun ethCall(
+        functionName: String, contractAddress: String, params: List<Type<*>>,
+        rpc: EthRpc = rpcClient.ethRpc(), block: DefaultBlockParameter = DefaultBlockParameterName.PENDING
+    ): String? {
         val data = createViewFunctionData(functionName, params)
         return rpc.handleError(
             rpc.ethCall(
                 Transaction.createEthCallTransaction(contractAddress, contractAddress, data),
-                DefaultBlockParameterName.PENDING
+                block
             ).send()
         ).value
     }
@@ -91,6 +97,20 @@ class ETHUtils {
         return amount.divide(BigDecimal.TEN.pow(decimals))
     }
 
+    /** Strict read-only balance endpoint: ABI words must distinguish zero from no observation. */
+    fun getObservedContractBalance(tokenAddress: String, holder: String): BigDecimal {
+        val token = EvmOutboundFields.address(tokenAddress)
+        val account = EvmOutboundFields.address(holder)
+        return try {
+            val rpc = rpcClient.ethRpc()
+            val units = getWithdrawalTokenBalance(rpc, token, account)
+            val decimals = getWithdrawalTokenDecimals(rpc, token)
+            units.toBigDecimal().movePointLeft(decimals)
+        } catch (_: Exception) {
+            throw EvmOutboundFields.unavailable("ERC-20 balance could not be verified from the configured node")
+        }
+    }
+
     fun getBalance(address: String): BigDecimal = getBalanceWei(address).toBigDecimal().divide(BigDecimal.TEN.pow(18))
 
     fun getBalanceWei(address: String): BigInteger = getBalanceWei(rpcClient.ethRpc(), address)
@@ -102,8 +122,14 @@ class ETHUtils {
     }
 
     /** Outgoing transactions must not assume zero decimals when token metadata is missing. */
-    fun getWithdrawalTokenDecimals(rpc: EthRpc, contractAddress: String): Int {
-        val value = decodeWithdrawalWord(ethCall("decimals", contractAddress, emptyList(), rpc))
+    fun getWithdrawalTokenDecimals(rpc: EthRpc, contractAddress: String): Int =
+        decodeTokenDecimals(ethCall("decimals", contractAddress, emptyList(), rpc))
+
+    fun getObservedTokenDecimals(rpc: EthRpc, contractAddress: String, blockNumber: BigInteger): Int =
+        decodeTokenDecimals(ethCall("decimals", contractAddress, emptyList(), rpc, DefaultBlockParameterNumber(blockNumber)))
+
+    private fun decodeTokenDecimals(encoded: String?): Int {
+        val value = decodeWithdrawalWord(encoded)
         if (value.bitLength() > 8) throw invalidWithdrawalWord()
         return value.toInt()
     }

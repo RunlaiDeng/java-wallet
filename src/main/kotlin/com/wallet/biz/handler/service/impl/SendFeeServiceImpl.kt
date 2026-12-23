@@ -8,6 +8,8 @@ import com.wallet.biz.domain.dict.KeyType
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.outbound.EvmOutboundGateway
 import com.wallet.biz.outbound.EvmSpendAuthority
+import com.wallet.biz.outbound.TronDurableGateway
+import com.wallet.biz.outbound.TronSubmissionJournal
 import com.wallet.biz.request.HsmRequest
 import com.wallet.biz.rpc.RpcClient
 import com.wallet.biz.service.TokenService
@@ -22,6 +24,7 @@ import com.wallet.entity.domain.Token
 import com.wallet.entity.domain.WaitCollect
 import org.consenlabs.tokencore.wallet.model.ChainType
 import org.springframework.beans.factory.annotation.Autowired
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.lang.Exception
 import java.math.BigDecimal
@@ -84,6 +87,9 @@ class SendFeeServiceImpl : SendFeeService{
             val list = waitCollectService.getByBean(walletWaitCollect)
             list.forEach loop@{
                 if (it.sendFee == 0) {
+                    val authority = if (durableTron) TronSubmissionJournal.Authority.scheduled(TronSubmissionJournal.Kind.FUND_FEES, it.id) else null
+                    val previous = authority?.let { tronOutbound.status(it) }
+                    if (previous != null && previous.phase != "BROADCAST_ACKNOWLEDGED") return@loop
                     val storedFee = TronSpendUnits.queueFeeTarget(token.gasLimit)
                     val fee = storedFee.toLong()
                     val sendAddrAdmin =
@@ -93,7 +99,22 @@ class SendFeeServiceImpl : SendFeeService{
                             )
                     val balance = api.accountBalanceSun(it.address)
                     if (balance < fee) {
-
+                        if (authority != null) {
+                            if (previous != null) return@loop
+                            val amount = fee - balance
+                            try {
+                                tronOutbound.submit(authority, sendAddrAdmin.address, it.address, null, amount, null,
+                                    { hsmRequest.exportWallet(sendAddrAdmin.walletCode, KeyType.PRIVATE) }) { hash ->
+                                        walletXService.saveWithReocord(BigDecimal.valueOf(amount, TronSpendUnits.SUN_DECIMALS),
+                                            hash, it.address, sendAddrAdmin.address, WithType.SEND_FEE, ChainType.TRON, "")
+                                    }
+                            } catch (e: BizException) {
+                                tronLog.warn("Durable TRON fee funding row {} needs review: {}", it.id, e.msg)
+                            }
+                            // A node acknowledgement is not the destination's observed balance.
+                            // Next run must independently observe enough balance before triggering collection.
+                            return@loop
+                        }
                         val privateKey = hsmRequest.exportWallet(sendAddrAdmin.walletCode, KeyType.PRIVATE)
                         val reduceBalance = fee - balance
 
@@ -123,6 +144,10 @@ class SendFeeServiceImpl : SendFeeService{
 
     @Autowired
     lateinit var evmOutbound: EvmOutboundGateway
+    @Autowired
+    lateinit var tronOutbound: TronDurableGateway
+    private val tronLog = LoggerFactory.getLogger(SendFeeServiceImpl::class.java)
+    private val durableTron: Boolean get() = this::tronOutbound.isInitialized && tronOutbound.enabled
 
     @Autowired
     lateinit var walletXService: WalletXService
