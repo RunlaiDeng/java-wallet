@@ -102,3 +102,12 @@ tasks.named('bootJar') {
 springBoot {
   mainClass = 'com.wallet.WebApiApplicationKt'
 }
+
+// Opt-in real-browser fixture. The production JAR has no Node/browser dependency.
+tasks.register('verifyAdminDepositBrowser', JavaExec) {
+  dependsOn tasks.named('testClasses')
+  classpath = sourceSets.test.runtimeClasspath
+  mainClass = 'com.wallet.test.ui.AdminDepositBrowserFixture'
+  maxHeapSize = '512m'
+  args file('scripts/test-admin-deposit-browser.cjs').absolutePath
+}

@@ -9,7 +9,7 @@
     <meta name="description" content="">
     <meta name="author" content="">
 
-    <title>Java Wallet - Tables</title>
+    <title>Java Wallet - 充值记录</title>
 
     <!-- Custom fonts for this template -->
     <link href="vendor/fontawesome-free/css/all.min.css" rel="stylesheet" type="text/css">
@@ -50,14 +50,16 @@
                 <div class="container-fluid">
 
                     <!-- Page Heading -->
-                    <h1 class="h3 mb-2 text-gray-800">Tables</h1>
+                    <h1 class="h3 mb-2 text-gray-800">充值记录</h1>
 
                     <!-- DataTales Example -->
                     <div class="card shadow mb-4">
                         <div class="card-header py-3">
-                            <h6 class="m-0 font-weight-bold text-primary">数据表单</h6>
+                            <h6 class="m-0 font-weight-bold text-primary">历史充值记录</h6>
                         </div>
                         <div class="card-body">
+                            <div id="deposit-list-status" class="alert alert-warning d-none" role="alert"></div>
+                            <div id="deposit-toolbar" class="small text-muted">服务端分页 · 搜索全部历史</div>
                             <div class="table-responsive">
                                 <table class="table table-bordered" id="dataTable" width="100%" cellspacing="0">
 

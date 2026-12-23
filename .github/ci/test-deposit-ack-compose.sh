@@ -205,6 +205,42 @@ SQL
 )
 [[ "$history_unchanged" = "5:6" ]]
 echo 'MySQL 8.4: all four stored history categories, stable tied-time pages, bounds, reader separation and nonmutating reads passed.'
+# Administration browsing is distinct from the destructive legacy deposit
+# delivery operation. Use enough disposable records to require multiple pages.
+"${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' <<SQL
+INSERT INTO deposit(hash,chain_type,address,token_symbol,amount,created_at,is_upload)
+WITH RECURSIVE fixture_numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM fixture_numbers WHERE n<600)
+SELECT CASE WHEN n=600 THEN 'admin-page-needle%_Literal' WHEN n=599 THEN 'admin-page-needlexYLiteral' ELSE CONCAT('admin-page-',n) END,
+       'ADMIN_PAGE_FIXTURE',CONCAT('admin-recipient-',n),'FIXTURE',1.25,'2026-03-01 00:00:00',1
+FROM fixture_numbers ORDER BY n;
+SQL
+admin_history="$base/admin/get_transaction_page"
+admin_page() {
+  curl --noproxy '*' -fsS -G "${other[@]}" "$admin_history" --data-urlencode "page=$1" --data-urlencode "size=$2" \
+    --data-urlencode "search=$3" --data-urlencode "sort=$4" --data-urlencode "order=$5"
+}
+# Same-date pages need exact, deterministic primary-key tie breaks.
+for page in 0 1; do admin_page "$page" 25 admin-page- createdAt desc; done | jq -se '
+  all(.[]; .code==200 and .data.total==600 and (.data.rows|length)==25) and
+  .[0].data.rows[0].hash=="admin-page-needle%_Literal" and .[1].data.rows[0].hash=="admin-page-575" and
+  (map(.data.rows)|add|map(.id)|unique|length)==50'
+admin_page 24 25 admin-page- createdAt desc | jq -e '.code==200 and .data.total==600 and (.data.rows|length)==0'
+admin_page 0 10 'NEEDLE%_' id desc | jq -e '.code==200 and .data.total==1 and .data.rows[0].hash=="admin-page-needle%_Literal"'
+admin_page 0 10 '2026-03-01' id desc | jq -e '.code==200 and .data.total==600'
+admin_page 0 10 fixture-hash id asc | jq -e '.code==200 and .data.total==2 and .data.rows[0].id=="9007199254740993" and .data.rows[0].amount=="42.250000000000000001"'
+admin_page 0 101 '' id desc | jq -e '.code==501'
+admin_page 0 10 '' walletCode desc | jq -e '.code==501'
+[[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$admin_history?page=0&size=10")" = 403 ]]
+curl --noproxy '*' -fsS "$admin_history?page=0&size=10" | jq -e '.code!=200'
+# Legacy compatibility is explicit. The new UI does not call this full array.
+curl --noproxy '*' -fsS "${other[@]}" "$base/admin/get_transaction_list" | jq -e '.code==200 and (.data|length)==602'
+admin_history_unchanged=$("${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -N -s' <<SQL
+SELECT CONCAT((SELECT COUNT(*) FROM deposit WHERE chain_type='ADMIN_PAGE_FIXTURE' AND is_upload=1),':',(SELECT COUNT(*) FROM deposit WHERE hash='fixture-hash' AND is_upload=0));
+DELETE FROM deposit WHERE chain_type='ADMIN_PAGE_FIXTURE';
+SQL
+)
+[[ "$admin_history_unchanged" = '600:2' ]]
+echo 'MySQL 8.4: admin deposit page preserves 600-record search totals, bounded/tied-time pages, exact IDs/amounts, permissions and unmodified history; legacy complete array stays compatible.'
 # Test write-only configuration with synthetic non-resolving endpoints only.
 rpc_fixture_old='https://fixture-userinfo:fixture-not-a-secret@rpc.invalid/fixture-opaque-path?key=fixture-query'
 rpc_fixture_new='https://fixture-other.invalid/fixture-opaque-replacement'

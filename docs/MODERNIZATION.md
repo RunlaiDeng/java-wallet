@@ -137,6 +137,45 @@ database encryption, request-transport secrecy or complete audit-history
 cleanup. Review any historical credential exposure and rotate affected
 credentials when appropriate.
 
+### Bounded administrator deposit history
+
+The original `deposit.html` administration table now requests the authenticated
+`GET /admin/get_transaction_page` endpoint in server-side pagination mode, not
+the entire deposit table. The existing response envelope contains a `data`
+object with `total` (filtered database count), `rows`, zero-based `page`, and
+`size`. The default is 25 rows, newest ID first; supported sizes are 1–100,
+and supported sort fields are `id`, `createdAt`, `chainType` and
+`tokenSymbol` (`asc`/`desc`). Equal sort values use descending ID as the
+stable tie break. Invalid bounds, sort and search options return parameter
+error `501` rather than silently truncating. Counts and page queries use one
+read-only repeatable-read transaction. Offset pages are not a cross-request
+snapshot when deposits are concurrently added or modified.
+
+Search applies a case-insensitive literal substring of up to 128 characters
+across the full stored history (hash, recipient, chain, token, ID, amount,
+stored date). It may still scan database rows; only the requested rows are
+returned/materialized. IDs and decimal amounts are exact strings for browser
+precision. The table keeps page navigation, sortable columns, column selection,
+refresh, and search; data cells are escaped and network/parameter errors are
+shown rather than silently interpreted as empty history. It is read-only, uses
+the same administrator token/IP policy, and never marks deposits delivered,
+changes chain state, or contacts an RPC. The legacy
+`GET /admin/get_transaction_list` array is unchanged for existing clients,
+explicitly deprecated for large histories. Legacy address and withdrawal
+administrator lists remain unbounded and are not migrated in this change.
+
+There is an opt-in real-browser regression on a disposable H2 wallet instance:
+with Node.js, the Playwright package (development only; e.g. version 1.62.1),
+and Chromium installed, run `./gradlew verifyAdminDepositBrowser` after the
+pinned candidate preparation. `NODE_PATH` may point at the development
+`node_modules` directory; `CHROMIUM_EXECUTABLE` may select an existing browser
+binary. The fixture tests actual rendered pagination/navigation, search beyond
+the current page, exact values, safe display, and error/recovery without
+calling the legacy array or contacting external fonts/services. Node/Playwright
+are not required by the production JAR or the normal JVM build. The normal
+CI also verifies SQL pagination and genuine MySQL compiled-JAR requests with
+hundreds of synthetic records.
+
 ### Local transaction-history pagination
 
 `GET /wallet/v1/get_transaction` preserves the legacy page envelope and type

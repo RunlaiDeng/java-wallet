@@ -366,7 +366,7 @@ class AdminController {
     }
 
     @GetMapping("get_transaction_list")
-    @Operation(summary = "获取充值列表")
+    @Operation(summary = "获取充值列表（旧版全量）", deprecated = true, description = "Legacy compatibility: returns the entire stored deposit list. Use /admin/get_transaction_page for bounded administration.")
     fun getTransactionList(): TokenResponse<List<Deposit>> {
         val list = adminXService.getTransactionList()
         return TokenResponse(list)
