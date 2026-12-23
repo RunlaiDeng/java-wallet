@@ -8,6 +8,8 @@ interface ConfigService {
 
     fun save(config:Config): Config
 
+    fun defaultsSnapshot(): Map<String, String>
+
     fun findAll(): List<Config>
 
     fun findByEntity(find: PageEntity<Config>): List<Config>

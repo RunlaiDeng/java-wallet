@@ -48,22 +48,8 @@ open class CacheServiceImpl : com.wallet.biz.cache.CacheService {
         return cacheService.findAllAdminAddress()["${key.chainType}${key.addressType}"] ?: throw BizException(code)
     }
 
-    @Cacheable("sys_config")
-    override fun findAllSysConfig(): Map<String, String> {
-        val map = configService.findAll().associate { it.configKey to it.configValue }
-        SysConfigKey.values().forEach {
-            val value = map[it.name]
-            if (value == null) {
-                val sysConfig = Config()
-                sysConfig.configKey = it.name
-                sysConfig.configValue = it.defaultValue
-                sysConfig.description = it.description
-                sysConfig.configGroup = it.group
-                configService.save(sysConfig)
-            }
-        }
-        return map
-    }
+    @Cacheable(value = ["sys_config"], sync = true)
+    override fun findAllSysConfig(): Map<String, String> = configService.defaultsSnapshot()
 
     @Cacheable("admin_address")
     override fun findAllAdminAddress(): Map<String, List<AddressAdmin>> {

@@ -42,6 +42,32 @@ progress, transaction settlement, or overall wallet health. These metrics are
 in-process, reset on restart, and expose no exception text or RPC data. They
 are not present in the general Actuator scrape.
 
+### Atomic configuration bootstrap and restart
+
+An application startup or legacy default-cache refresh on MySQL serializes
+initialization by a named lock derived from the selected database schema.
+All missing defaults are inserted on the lock-owning connection in one
+transaction; the lock is released after commit or rollback. Other instances
+read the completed set, including newly inserted values. This does not
+require a schema migration. Local in-process H2 tests use a JVM-wide lock.
+A stored `NULL` is an existing row, not a missing setting; it remains NULL
+and reads as an empty legacy runtime value. Existing nonempty, empty and
+unknown settings are not overwritten. Equal historical duplicates are left
+unchanged rather than silently deleted. Conflicting exact known-key duplicates
+fail configuration loading with the key name (not its values), so the operator
+must reconcile them explicitly. Existing cache expiry and admin authorization
+are unchanged; this is not transactional cross-instance propagation of all
+admin writes or automatic deduplication of old databases.
+
+Official CI starts two independent compiled wallet JVMs on the same disposable
+MySQL schema, checks exact row counts and both authenticated views, then kills
+an isolated startup process at an observed database insert barrier and boots
+another on that schema. No partial default set may survive the interruption.
+This is a startup/configuration-recovery test, not a chain or custody test.
+Keep old binaries quiescent for an upgrade; an old instance does not use the
+new lock. A named-lock grant or connectivity failure prevents initialization
+instead of continuing with an unreliable configuration.
+
 ### Durable configuration audit
 
 The seven configuration PUT routes (RPC, scheduler, chain, security, sweep,

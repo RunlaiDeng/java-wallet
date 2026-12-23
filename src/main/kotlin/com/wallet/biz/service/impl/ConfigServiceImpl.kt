@@ -20,6 +20,8 @@ class ConfigServiceImpl: ConfigService {
         return configRepository.saveAndFlush(config)
     }
 
+    override fun defaultsSnapshot(): Map<String, String> = systemConfigDefaults.snapshot()
+
     override fun findAll(): List<Config> {
         return configRepository.findAll()
     }
@@ -43,4 +45,5 @@ class ConfigServiceImpl: ConfigService {
     }
 
     @Autowired lateinit var configRepository: ConfigRepository
+    @Autowired lateinit var systemConfigDefaults: SystemConfigDefaults
 }

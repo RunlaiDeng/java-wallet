@@ -36,7 +36,9 @@ fixtures, not a real payment or live-chain audit.
 - [ ] **State and recovery acceptance.** Stage schema migrations in a backup
   copy, test old/new DB compatibility, restore and reconcile histories and
   durable ledgers after interrupted deployments, provider failures, concurrency
-  and reorgs. Do not mix modes with unresolved rows. See
+  and reorgs. Configuration initialization has its own independent-JVM
+  [concurrency and interrupted-startup CI gate](MODERNIZATION.md#atomic-configuration-bootstrap-and-restart); it does not
+  establish general cluster safety or backup/restore acceptance. Do not mix modes with unresolved rows. See
   [deposit delivery](DEPOSIT_DELIVERY.md) and [outbound migrations](OUTBOUND_SAFETY.md).
 - [ ] **Controlled deployment acceptance.** Local Compose starts on host
   loopback with private database; scheduler, withdrawal, keystore and key export
