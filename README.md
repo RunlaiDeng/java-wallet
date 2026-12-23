@@ -45,4 +45,8 @@ The HTTP smoke test uses a disposable SQL database, no keystore, and disabled ba
 5. Only in an isolated, reviewed wallet setup, set `WALLET_KEYSTORE_ENABLED=true` with `KEYSTORE_DIR` and a non-empty `WALLET_KEYSTORE_PASSWORD`. Enable `WALLET_SCHEDULER_ENABLED`, `WALLET_WITHDRAW_ENABLED`, or `WALLET_AUTO_CREATE_HOT_ADDRESSES` only where required. Scheduler category settings still come from the DB; interval changes require a restart. Do not enable `WALLET_KEY_EXPORT_ENABLED` as a prerequisite for signing. It controls API key export, not internal key usage. In normal operation leave it off.
 6. For `EXTERNAL` signing use a trusted, isolated signer and configure its URL and timeouts. DB/config/read errors do not silently switch signers. Explicit signer fallback is disabled unless `EXTERNAL_SIGNER_ALLOW_LOCAL_FALLBACK=true`.
 
+The authenticated `GET /block_chain/v1/get_chain_capabilities` inventory
+lists declared backend routes and the per-chain token catalog separately.
+It performs no network or production readiness check; see
+[route inventory](docs/MODERNIZATION.md#wallet-route-inventory-and-token-catalog).
 The original REST routes, entity names and public data envelope are retained. Unsafe legacy defaults, including open CORS, seeded credentials and background processing on startup, are intentionally not retained. See [migration notes](docs/MODERNIZATION.md) for verification limits. The project is available under [MIT](LICENSE).

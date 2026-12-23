@@ -205,3 +205,33 @@ cannot lower that checkpoint, and a young chain never requests a negative
 height or reprocesses genesis. This does not perform reorg reconciliation,
 change transaction confirmation rules, synchronize concurrent scanners, or
 enable native UTXO scanning in the default scheduler.
+
+
+### Wallet route inventory and token catalog
+
+Authenticated clients can call `GET /block_chain/v1/get_chain_capabilities`
+to distinguish configured token symbols from the backend routes actually
+declared for each chain. It returns `liveVerification: "NOT_PERFORMED"`
+and a sorted chain inventory, even when the token catalog is empty. The
+`catalogSymbols` list preserves the chain/symbol relationship and exact
+spelling; it is not a token address, token identity or denomination
+registry. Unknown catalog chain identifiers are returned without
+imagining any backend routes for them.
+
+Route booleans mean **declared paths only**; they cannot authorize a
+withdrawal or establish node availability, signer setup, balance correctness,
+settlement or production approval. `schedulerStartupSwitchOn` and
+`withdrawalGlobalSwitchOn` expose only the respective global switches,
+not the per-chain configuration or durable execution result. Native
+Bitcoin-family scanning is `IMPLEMENTED_NOT_SCHEDULED`; the current
+Omni stage refers to tokens, not native Bitcoin scanning. ETH and TRON
+scanner entries explicitly describe stages, not active jobs or confirmed
+deposits. New SDK identifiers such as SOLANA, SUI and NEAR are distinct
+from enabled wallet routes. No RPC endpoint, credential, wallet address,
+or actual transfer is accessed by this inventory. It is not a network
+health endpoint.
+
+Existing `GET /block_chain/v1/get_support_token` retains its independent
+`chain` and `symbol` lists. Both dimensions now come from one read of the
+catalog; clients needing exact pairs or route availability should use
+the new inventory instead.

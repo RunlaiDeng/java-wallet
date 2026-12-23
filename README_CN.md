@@ -26,3 +26,7 @@ Swagger 在 [127.0.0.1:8080/swagger-ui/index.html](http://127.0.0.1:8080/swagger
 - keystore、后台任务、提现与私钥导出各自显式启用；不要为签名打开导出。Compose 是本地模式，不用于接入真实资金。
 - 当前开发版已绑定经 SHA-256 校验的 TokenCore 候选制品；不代表正式版或新增链已在钱包后端启用。链适配与实网/安全审计状态见[迁移记录](docs/MODERNIZATION.md)。
 - 使用新版 Bitcoin Core 的独立无私钥观察钱包，可按[迁移记录](docs/MODERNIZATION.md#watch-only-address-import-acknowledgment)显式设置 `WALLET_BITCOIN_DESCRIPTOR_RPC_URL`。不设置时保留原有节点兼容方式；此项不启用支付、不改变充值确认。
+
+## 多链能力发现
+
+认证后可调用 `GET /block_chain/v1/get_chain_capabilities`，查看各链已有后台路由、原生/代币扫描接入状态及逐链登记的币种列表。路由存在不代表已能生产支付、RPC 可用或完成链上验收；响应会明确标注尚未执行网络验收。详见[迁移记录](docs/MODERNIZATION.md#wallet-route-inventory-and-token-catalog)。旧的币种查询接口仍保持兼容。

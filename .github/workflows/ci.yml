@@ -42,7 +42,7 @@ jobs:
           name: ack-test-report
           path: build/test-results/test
           if-no-files-found: ignore
-      - name: Exercise ACK on MySQL using the compiled JAR and a real app restart
+      - name: Exercise route inventory and ACK on MySQL using the compiled JAR and a real app restart
         run: bash .github/ci/test-deposit-ack-compose.sh
       - name: Exercise durable outbound bookkeeping with separate processes on disposable MySQL
         id: mysql_outbound

@@ -1,6 +1,8 @@
 package com.wallet.api.controller
 
 import com.wallet.biz.token.TokenCatalogService
+import com.wallet.biz.token.WalletRouteInventory
+import jakarta.servlet.http.HttpServletResponse
 import com.wallet.biz.domain.dict.TokenResponse
 import com.wallet.biz.domain.po.CalculationFeePo
 import com.wallet.biz.domain.po.GetAddressBalancePo
@@ -87,12 +89,24 @@ class BlockChainController {
     }
 
     @GetMapping("get_support_token")
-    @Operation(summary = "获得支持币种")
+    @Operation(summary = "已登记的链和币种（独立列表，不代表已验证的链能力）")
     fun getSupportToken(): TokenResponse<Map<String, Any>> {
-        val chainList = tokenCatalogService.distinctChains()
-        val symbolList = tokenCatalogService.distinctSymbols()
-        return TokenResponse(mapOf("chain" to chainList, "symbol" to symbolList))
+        val catalog = tokenCatalogService.snapshot()
+        return TokenResponse(mapOf("chain" to catalog.chains, "symbol" to catalog.symbols))
     }
+
+    @GetMapping("get_chain_capabilities")
+    @Operation(
+        summary = "逐链查看后台路由与登记币种，不进行 RPC、资金操作或网络验收",
+        description = "Route flags describe declared backend code, not node availability, authorization, settlement, or production readiness."
+    )
+    fun getChainCapabilities(response: HttpServletResponse): TokenResponse<WalletRouteInventory.CapabilitySnapshot> {
+        response.setHeader("Cache-Control", "no-store")
+        return TokenResponse(walletRouteInventory.snapshot())
+    }
+
+    @Autowired
+    lateinit var walletRouteInventory: WalletRouteInventory
 
     @Autowired
     lateinit var blockChainXService: BlockChainXService

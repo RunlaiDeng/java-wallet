@@ -3,14 +3,19 @@ package com.wallet.test
 import com.wallet.WebApiApplication
 import com.wallet.api.scheduler.DynamicTaskScheduler
 import com.wallet.biz.outbound.OutboundLedger
+import com.wallet.biz.config.WalletProperties
 import com.wallet.hsm.config.ScanKeyStoreConfig
 import com.wallet.hsm.controller.HsmController
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.ApplicationContext
+import org.springframework.jdbc.core.JdbcTemplate
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -36,6 +41,17 @@ class WebApiApplicationTest {
 
     @Autowired
     private lateinit var context: ApplicationContext
+
+    @Autowired private lateinit var jdbc: JdbcTemplate
+    @Autowired private lateinit var walletProperties: WalletProperties
+    private val mapper = JsonMapper()
+
+    @BeforeEach
+    fun resetCatalogAndOperators() {
+        jdbc.update("DELETE FROM white")
+        jdbc.update("DELETE FROM user")
+        jdbc.update("DELETE FROM token")
+    }
 
     private val client = HttpClient.newHttpClient()
 
@@ -64,6 +80,113 @@ class WebApiApplicationTest {
         assertThat(result.body()).contains("\"code\":").doesNotContain("\"code\":200")
     }
 
-    private fun get(path: String): HttpResponse<String> =
-        client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path")).build(), HttpResponse.BodyHandlers.ofString())
+    @Test
+    fun `empty catalog never disguises route inventory as production support`() {
+        authenticateFixture()
+        val response = get(CAPABILITIES, TOKEN)
+        val inventory = data(response)
+        assertThat(response.headers().firstValue("cache-control")).hasValue("no-store")
+        assertThat(inventory["liveVerification"].asString()).isEqualTo("NOT_PERFORMED")
+        assertThat(inventory["schedulerStartupSwitchOn"].asBoolean()).isFalse()
+        assertThat(inventory["withdrawalGlobalSwitchOn"].asBoolean()).isFalse()
+        val btc = chain(inventory, "BITCOIN")
+        assertThat(btc["nativeDepositScan"].asString()).isEqualTo("IMPLEMENTED_NOT_SCHEDULED")
+        assertThat(btc["tokenDepositScan"].asString()).isEqualTo("OMNI_STAGE_DECLARED")
+        assertThat(btc["watchOnlyImport"].asString()).isEqualTo("LEGACY_RPC_OR_OPT_IN_DESCRIPTOR")
+        assertThat(btc["descriptorImportSelected"].asBoolean()).isFalse()
+        assertThat(btc["catalogSymbols"].size()).isZero()
+        val eth = chain(inventory, "ETHEREUM")
+        assertThat(eth["nativeDepositScan"].asString()).isEqualTo("SCHEDULER_STAGE_DECLARED")
+        assertThat(eth["tokenDepositScan"].asString()).isEqualTo("ERC20_STAGE_DECLARED")
+        val ltc = chain(inventory, "LITECOIN")
+        assertThat(ltc["addressCreationRoute"].asBoolean()).isTrue()
+        assertThat(ltc["nativeDepositScan"].asString()).isEqualTo("IMPLEMENTED_NOT_SCHEDULED")
+        assertThat(ltc["chainBalanceRoute"].asBoolean()).isFalse()
+        val sol = chain(inventory, "SOLANA")
+        assertThat(sol["addressCreationRoute"].asBoolean()).isFalse()
+        assertThat(sol["nativeWithdrawalRoute"].asBoolean()).isFalse()
+        assertThat(sol["nativeDepositScan"].asString()).isEqualTo("NONE")
+    }
+
+    @Test
+    fun `registered token symbols stay paired with their chain without implying its backend routes exist`() {
+        authenticateFixture()
+        listOf("ETHEREUM" to "ETHX", "ETHEREUM" to "COMMON", "ETHEREUM" to "COMMON",
+            "BITCOIN" to "BTCX", "SOLANA" to "SOLX", "UNREGISTERED_FIXTURE" to "COMMON",
+            "" to "ORPHAN").forEach { (chain, symbol) ->
+            jdbc.update("INSERT INTO token (chain_type,token_symbol) VALUES (?,?)", chain, symbol)
+        }
+        val inventory = data(get(CAPABILITIES, TOKEN))
+        assertThat(chain(inventory, "ETHEREUM")["catalogSymbols"].toList().map { it.asString() })
+            .containsExactly("COMMON", "ETHX")
+        assertThat(chain(inventory, "BITCOIN")["catalogSymbols"].toList().map { it.asString() }).containsExactly("BTCX")
+        assertThat(chain(inventory, "SOLANA")["catalogSymbols"].toList().map { it.asString() }).containsExactly("SOLX")
+        assertThat(chain(inventory, "SOLANA")["chainTransactionHashRoute"].asBoolean()).isFalse()
+        val unknown = chain(inventory, "UNREGISTERED_FIXTURE")
+        assertThat(unknown["catalogSymbols"].toList().map { it.asString() }).containsExactly("COMMON")
+        assertThat(unknown["addressCreationRoute"].asBoolean()).isFalse()
+        assertThat(unknown["nativeWithdrawalRoute"].asBoolean()).isFalse()
+        assertThat(unknown["tokenDepositScan"].asString()).isEqualTo("NONE")
+        assertThat(inventory["chains"].toList().flatMap { it["catalogSymbols"].toList().map { symbol -> symbol.asString() } })
+            .doesNotContain("ORPHAN")
+        // Existing v1 callers retain the deliberately flat independent chain/symbol dimensions.
+        val legacy = data(get("/block_chain/v1/get_support_token", TOKEN))
+        assertThat(legacy["chain"].toList().map { it.asString() }).contains("SOLANA", "UNREGISTERED_FIXTURE")
+        assertThat(legacy["symbol"].toList().map { it.asString() }).contains("ORPHAN", "COMMON")
+    }
+
+    @Test
+    fun `explicit descriptor selection and global switches are not a live network check`() {
+        authenticateFixture()
+        val previousUrl = walletProperties.bitcoin.descriptorRpcUrl
+        val previousWithdraw = walletProperties.operations.withdrawEnabled
+        try {
+            walletProperties.bitcoin.descriptorRpcUrl = "http://localhost:1/wallet/fixture-only"
+            walletProperties.operations.withdrawEnabled = true
+            val response = get(CAPABILITIES, TOKEN)
+            val inventory = data(response)
+            assertThat(inventory["liveVerification"].asString()).isEqualTo("NOT_PERFORMED")
+            assertThat(inventory["withdrawalGlobalSwitchOn"].asBoolean()).isTrue()
+            assertThat(chain(inventory, "BITCOIN")["descriptorImportSelected"].asBoolean()).isTrue()
+            assertThat(chain(inventory, "LITECOIN")["descriptorImportSelected"].asBoolean()).isFalse()
+            assertThat(response.body()).doesNotContain("localhost:1", "fixture-only")
+        } finally {
+            walletProperties.bitcoin.descriptorRpcUrl = previousUrl
+            walletProperties.operations.withdrawEnabled = previousWithdraw
+        }
+    }
+
+    @Test
+    fun `chain capability inventory remains protected like existing wallet APIs`() {
+        authenticateFixture()
+        val response = get(CAPABILITIES)
+        assertThat(response.body()).doesNotContain("NOT_PERFORMED", "catalogSymbols", "wallet-route-inventory")
+    }
+
+    private fun authenticateFixture() {
+        jdbc.update("INSERT INTO white (ip) VALUES (?)", "127.0.0.1")
+        jdbc.update("INSERT INTO user (name,access_token) VALUES (?,?)", "route-reader", TOKEN)
+    }
+
+    private fun data(response: HttpResponse<String>): JsonNode {
+        assertThat(response.statusCode()).isEqualTo(200)
+        val body = mapper.readTree(response.body())
+        assertThat(body.path("code").asInt()).isEqualTo(200)
+        assertThat(body.path("data").isObject).isTrue()
+        return body["data"]
+    }
+
+    private fun chain(data: JsonNode, name: String): JsonNode =
+        checkNotNull(data["chains"].singleOrNull { it["chain"].asString() == name })
+
+    private fun get(path: String, token: String? = null): HttpResponse<String> {
+        val builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path"))
+        if (token != null) builder.header("access_token", token)
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+    }
+
+    companion object {
+        private const val CAPABILITIES = "/block_chain/v1/get_chain_capabilities"
+        private const val TOKEN = "fixture-capability-reader"
+    }
 }

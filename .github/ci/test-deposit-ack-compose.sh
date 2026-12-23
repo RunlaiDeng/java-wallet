@@ -23,6 +23,9 @@ gateway="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gatewa
 SELECT VERSION() AS verified_mysql_version;
 INSERT INTO white (ip) VALUES ('$gateway'), ('127.0.0.1');
 INSERT INTO user (id, name, access_token) VALUES (17, 'ci-reader', 'isolated-fixture-reader'), (18, 'ci-other', 'isolated-fixture-other');
+INSERT INTO token (chain_type,token_symbol) VALUES
+  ('ETHEREUM','ETHX'), ('ETHEREUM','COMMON'), ('ETHEREUM','COMMON'),
+  ('BITCOIN','BTCX'), ('SOLANA','SOLX'), ('FUTURE_FIXTURE','COMMON'), ('','ORPHAN');
 INSERT INTO deposit (id, hash, chain_type, address, amount, confirmations, is_upload) VALUES
   (9007199254740993, 'fixture-hash', 'ETHEREUM', 'fixture-a', 42.250000000000000001, 10, 0),
   (9007199254740994, 'fixture-hash', 'ETHEREUM', 'fixture-b', 1.25, 10, 0);
@@ -36,6 +39,25 @@ pending="$base/wallet/v2/deposits"
 ack="$pending/9007199254740993/ack"
 health
 curl --noproxy '*' -fsS "$base/v3/api-docs" | jq -e '.paths | has("/wallet/v2/deposits")'
+# Verify the authenticated route inventory through the exact same compiled JAR and
+# disposable MySQL. The catalog deliberately includes unimplemented chain identifiers.
+inventory="$base/block_chain/v1/get_chain_capabilities"
+legacy="$base/block_chain/v1/get_support_token"
+other=(-H 'access_token: isolated-fixture-other')
+curl --noproxy '*' -fsS "${other[@]}" "$inventory" | jq -e '
+  .code == 200 and .data.liveVerification == "NOT_PERFORMED" and
+  .data.schedulerStartupSwitchOn == false and .data.withdrawalGlobalSwitchOn == false and
+  (.data.chains | map(select(.chain == "BITCOIN")) | .[0] |
+      .catalogSymbols == ["BTCX"] and .nativeDepositScan == "IMPLEMENTED_NOT_SCHEDULED") and
+  (.data.chains | map(select(.chain == "ETHEREUM")) | .[0] |
+      .catalogSymbols == ["COMMON","ETHX"] and .nativeDepositScan == "SCHEDULER_STAGE_DECLARED") and
+  (.data.chains | map(select(.chain == "SOLANA")) | .[0] |
+      .catalogSymbols == ["SOLX"] and .addressCreationRoute == false and .nativeWithdrawalRoute == false) and
+  (.data.chains | map(select(.chain == "FUTURE_FIXTURE")) | .[0] |
+      .catalogSymbols == ["COMMON"] and .nativeDepositScan == "NONE")'
+curl --noproxy '*' -fsS "${other[@]}" "$legacy" | jq -e '.code == 200 and (.data.symbol | index("ORPHAN")) != null'
+[[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$inventory")" = 403 ]]
+echo 'MySQL 8.4: authenticated backend route inventory preserves exact catalog pairs and distinguishes undeclared routes.'
 first="$(curl --noproxy '*' -fsS "${reader[@]}" "$pending?limit=1")"
 [[ "$first" = "$(curl --noproxy '*' -fsS "${reader[@]}" "$pending?limit=1")" ]]
 jq -e 'length == 1 and .[0].id == "9007199254740993" and .[0].amount == "42.250000000000000001"' <<< "$first"

@@ -12,8 +12,10 @@ internal object WalletAddressPolicy {
         ChainType.EOS, ChainType.FILECOIN
     )
 
+    fun hasLegacyChainRoute(chain: String?): Boolean = chain in legacyChains
+
     fun requireLegacyChain(chain: String?) {
-        if (chain !in legacyChains) throw BizException(ErrorCode.NO_THIS_CHAIN_TYPE.code, "Address service not enabled for this chain")
+        if (!hasLegacyChainRoute(chain)) throw BizException(ErrorCode.NO_THIS_CHAIN_TYPE.code, "Address service not enabled for this chain")
     }
 
     fun requireBatch(size: Int) {
