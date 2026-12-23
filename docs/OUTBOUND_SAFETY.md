@@ -67,10 +67,10 @@ Nonces are exact integers and values outside the valid transaction range of
 [EIP-2681](https://eips.ethereum.org/EIPS/eip-2681) are refused. External
 signers retain numeric JSON for values inside the safe integer range; larger
 nonces are decimal strings. The signer receives the validated decimal chain
-ID. The pinned Tokencore RC12 legacy
-[EIP-155](https://eips.ethereum.org/EIPS/eip-155) encoder uses signed Int
-arithmetic for its recovery value, so the current gateway refuses configured
-chain IDs above 1,073,741,805.
+ID. The wallet gateway conservatively keeps its original signed-Int-compatible
+chain ID limit of 1,073,741,805, even though the newer bundled Tokencore
+[EIP-155](https://eips.ethereum.org/EIPS/eip-155) encoder supports larger IDs.
+This candidate does not expand the wallet gateway or external signer range.
 
 Before a write, the wallet checks the output of either configured signer
 against the expected network, source, recipient, nonce, amount, data, and
@@ -133,11 +133,76 @@ legacy sending with unresolved rows.
 - Unknown, failed-to-record, or interrupted signing/submission keeps the
   active account lane, even when the node's pending nonce advances. A known
   matching response releases the lane and retains a floor and nonce record.
-  There is no automatic canonical-chain confirmation, account unlock,
-  direct recovery endpoint, or timeout-based refund in this stage. Operators
-  must independently reconcile interrupted or reorganized transactions;
-  consumers must not interpret a submitted hash as finality.
+  No automatic confirmation transition, account unlock, resend or
+  timeout-based refund exists. Operators must review interrupted and
+  reorganized transactions; a submitted hash is not finality.
 
 The CI acceptance uses temporary H2 and MySQL, synthetic node and signer
 substitutes, and separate JVM workers against the same disposable MySQL store.
 It does not verify a real chain, own funds, or a production deployment.
+
+## Optional EVM receipt observation (disabled by default)
+
+1. Keep the three durable migrations above, then apply
+   `db/migrations/2026-12-22-evm-receipt-observation.sql`.
+2. On the isolated wallet, set `WALLET_DURABLE_EVM_ENABLED=true` and
+   `WALLET_EVM_RECEIPT_OBSERVATION_ENABLED=true`. Choose an inclusion depth
+   with `WALLET_EVM_RECEIPT_CONFIRMATION_TARGET` (default 12, range 1–10000).
+3. An authenticated operator can POST `/wallet/v1/observe_send_receipt`
+   with the same `Idempotency-Key` used for their original withdrawal. The
+   request has no transaction hash or URL input. It uses only the configured
+   EVM node and a stored validated transaction with a reserved nonce and a
+   recorded or attempted submission. Disabled, wrong-scope or unsubmitted
+   requests never contact a node. The original `send_status` GET remains a
+   separate database-only read.
+
+Only `eth_chainId`, `eth_getTransactionByHash`,
+`eth_getTransactionReceipt`, `eth_blockNumber` and
+`eth_getBlockByNumber` are sent. Transaction and receipt coordinates must
+agree with the authorized chain, stored transaction and nonce, and the hash
+must appear at the same transaction index in the block returned by number.
+The node is a trusted operational dependency; this is not a light-client
+proof or an independent consensus quorum.
+
+`NOT_SEEN` and `PENDING` are observations, not negative payment proof.
+`INCLUDED`/`DEPTH_REACHED` give block/confirmation decimally encoded
+strings and separate execution status (`SUCCESS` or `REVERTED`). Depth uses
+the lower of two reported heads, with matching inclusion reads around the
+later sample. A head behind the receipt or recorded anchor is inconsistent,
+not confirmation or reorg evidence. Reaching the configured depth is not
+protocol finality. Successful execution does not
+verify that a recipient received any amount or token. A malformed/missing
+response does not become a confirmation or a reorg. A twice-confirmed
+canonical change at the stored anchor height is reported as
+`REORG_DETECTED` and retained across restarts for operator review. The
+returned block in that state is the prior anchor, not a new inclusion.
+There is deliberately no reset or automatic re-inclusion action.
+
+Only the evidence table is written; an observation never changes payout
+phase, nonce, daily limits, reservation or active account lane, and does
+not call the signer or broadcast a transaction. Unknown outcomes remain
+held. The compatibility boundary is the pinned legacy EIP-155 EVM sender,
+not EIP-1559, arbitrary chain IDs, ERC-20 credit interpretation or non-EVM
+withdrawals. Use only a reviewed, trusted node supporting these fields.
+
+## TRON legacy spending amount boundary
+
+Native TRX withdrawals use exact, positive integer sun (six decimal places).
+Legacy TRC-20 withdrawals and sweeps use the contract's validated `uint8`
+decimals and reject fractional base units, zero, and amounts above the
+current Kotlin/Java adapter's signed-64-bit range rather than truncating.
+That adapter does not yet expose the full on-chain `uint256` range.
+
+A contract operation requires an explicitly positive energy fee cap in sun.
+The wallet rejects caps above 15,000 TRX as an application ceiling; see the
+[TRON FeeLimit guidance](https://developers.tron.network/docs/set-feelimit)
+for independently configured network limits and separate Bandwidth fees.
+Fee funding additionally rejects targets that cannot be stored in the
+legacy signed INT queue column, before reading or funding an account.
+
+Native sweeps and fee funding now distinguish an unavailable/mismatched
+account response from a verified zero. TRC-20 balance and decimals
+observations require a successful constant call and one canonical 32-byte
+ABI word. This is an amount boundary only, not a change to the legacy
+private-key export/signing interface, transaction intent validation,
+broadcast receipts, or crash-safe coordination.

@@ -2,8 +2,8 @@
 
 This branch is **3.0.0-dev**, not a release. Candidate CI rebuilds Tokencore from
 pinned source and checks that the resulting bytes exactly match the publicly
-visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51148742193)
-for commit `4463e83885e8a435bb912c9cf2f6fbc40e06b4cd`. The Maven ZIP and each
+visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51235274319)
+for commit `bad45702589eb5356947012a20972b133aeb4ccc`. The Maven ZIP and each
 of its three module JAR/POM pairs are pinned before loading; only the core
 module is linked into the wallet. Solana HD and ATA fixtures verify the SDK
 on the wallet classpath only; **Solana is not enabled in wallet endpoints**.
@@ -12,17 +12,20 @@ broadcasts, or changes the status of a blockchain transaction.
 
 ## Candidate build
 
-Use JDK 21. For the normal local path, run
+Use Temurin JDK 21.0.13+2 to reproduce the complete ZIP. Other JDK builds
+can ship different generated Javadoc assets and produce a different archive hash.
+For the normal local path, run
 `./scripts/prepare-tokencore-candidate.sh` once; it independently rebuilds from
 pinned public source and verifies the exact bytes. Then run
 `./gradlew clean check bootJar` or start Compose.
 
-Alternatively, download the indicated CI artifact, extract its
-`tokencore-3.0.0-rc.12-maven.zip` locally, and verify SHA-256
-`ff756c16554edf3ac418d3f7e24fff5b4593ad46ed3dfc2ae86e3cd434600cf3`. Then:
+Alternatively, download the exact [CI artifact](https://github.com/RunlaiDeng/tokencore/actions/runs/51235274319/artifacts/17620849696)
+and extract its
+`tokencore-3.0.0-rc.26-maven.zip` locally, and verify SHA-256
+`680007444da1dda2b4accdf104d80339e544e9970e71ceacb6f5056fd7656e5f`. Then:
 
 ```sh
-./gradlew -PtokencoreCandidateZip=/absolute/path/to/tokencore-3.0.0-rc.12-maven.zip clean check bootJar
+./gradlew -PtokencoreCandidateZip=/absolute/path/to/tokencore-3.0.0-rc.26-maven.zip clean check bootJar
 ```
 
 The candidate package cannot be selected by an unverified default. A local

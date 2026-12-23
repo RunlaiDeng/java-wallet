@@ -9,6 +9,8 @@ import com.wallet.biz.domain.vo.TransactionLogVo
 import com.wallet.biz.xservice.WalletXService
 import com.wallet.biz.outbound.EvmIntentStatus
 import com.wallet.biz.outbound.EvmOutboundGateway
+import com.wallet.biz.outbound.EvmReceiptObservation
+import com.wallet.biz.outbound.EvmReceiptService
 import com.wallet.entity.domain.Deposit
 import com.wallet.entity.domain.User
 import jakarta.servlet.http.HttpServletResponse
@@ -76,6 +78,20 @@ class WalletController {
         val state = evmOutbound.withdrawalStatus(caller?.id, singleKey(idempotencyKey))
             ?: throw BizException(ErrorCode.ERROR_PARAM.code, "No durable EVM intent found")
         return TokenResponse(state)
+    }
+
+    @Autowired
+    lateinit var evmReceipts: EvmReceiptService
+
+    @PostMapping("observe_send_receipt")
+    @Operation(summary = "Check the authenticated operator's recorded withdrawal on its configured EVM node; no payout mutation")
+    fun observeSendReceipt(
+        @RequestAttribute(name = "user", required = false) caller: User?,
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: List<String>?,
+        response: HttpServletResponse
+    ): TokenResponse<EvmReceiptObservation> {
+        response.setHeader("Cache-Control", "no-store")
+        return TokenResponse(evmReceipts.observeWithdrawal(caller?.id, singleKey(idempotencyKey)))
     }
 
     private fun singleKey(keys: List<String>?): String? {

@@ -109,6 +109,24 @@ class WithdrawalPolicyHttpTest {
             .isEqualTo("19")
     }
 
+    @Test
+    fun `receipt route is authenticated and default off without needing its optional schema`() {
+        fun request(token: String?, key: String): HttpResponse<String> {
+            val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/wallet/v1/observe_send_receipt"))
+                .timeout(Duration.ofSeconds(15)).header("Idempotency-Key", key)
+                .POST(HttpRequest.BodyPublishers.noBody())
+            if (token != null) request.header("access_token", token)
+            return client.send(request.build(), HttpResponse.BodyHandlers.ofString())
+        }
+        val unauthorized = request(null, "fixture-key")
+        assertThat(json.readTree(unauthorized.body())["code"].asInt()).isEqualTo(-100)
+        val disabled = request("fixture-cap-sender", "fixture-key")
+        assertThat(disabled.headers().firstValue("Cache-Control")).contains("no-store")
+        assertThat(json.readTree(disabled.body())["msg"].asString()).contains("not enabled")
+        val multiple = request("fixture-cap-sender", "first,second")
+        assertThat(json.readTree(multiple.body())["msg"].asString()).contains("Exactly one")
+    }
+
     private fun configure(
         chain: String = "ETHEREUM", max: String = "0", daily: String = "0",
         review: Boolean = false, enabled: Boolean = true

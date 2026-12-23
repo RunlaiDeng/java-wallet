@@ -17,6 +17,7 @@ import com.wallet.biz.service.WaitCollectService
 import com.wallet.biz.utils.ETHUtils
 import com.wallet.biz.utils.EvmWithdrawalBudget
 import com.wallet.biz.utils.TRONUtils
+import com.wallet.biz.utils.TronSpendUnits
 import com.wallet.entity.domain.Token
 import com.wallet.entity.domain.WaitCollect
 import org.consenlabs.tokencore.wallet.model.ChainType
@@ -75,7 +76,7 @@ class SendFeeServiceImpl : SendFeeService{
         val walletToken = Token()
         walletToken.chainType = ChainType.TRON
         
-        tokenService.getByBean(walletToken).forEach { token ->
+        tokenService.getByBean(walletToken).filter { !it.tokenAddress.isNullOrBlank() }.forEach { token ->
             val walletWaitCollect = WaitCollect()
             walletWaitCollect.chainType = ChainType.TRON
             walletWaitCollect.tokenSymbol = token.tokenSymbol
@@ -83,13 +84,14 @@ class SendFeeServiceImpl : SendFeeService{
             val list = waitCollectService.getByBean(walletWaitCollect)
             list.forEach loop@{
                 if (it.sendFee == 0) {
+                    val storedFee = TronSpendUnits.queueFeeTarget(token.gasLimit)
+                    val fee = storedFee.toLong()
                     val sendAddrAdmin =
                         cacheService.getAdminAddress(AddressAdminKey.TRON_GAS).firstOrNull()
                             ?: throw BizException(
                                 ErrorCode.ADDRESS_NOT_FOUND
                             )
-                    val balance=tronUtils.getBalance(it.address).multiply(BigDecimal.TEN.pow(6)).toLong()
-                    val fee = token.gasLimit?:0L
+                    val balance = api.accountBalanceSun(it.address)
                     if (balance < fee) {
 
                         val privateKey = hsmRequest.exportWallet(sendAddrAdmin.walletCode, KeyType.PRIVATE)
@@ -109,10 +111,9 @@ class SendFeeServiceImpl : SendFeeService{
                             ""
                         )
 
-                    } else {
                     }
                     it.sendFee = 1
-                    it.sendFeeGasPrice = fee.toInt()
+                    it.sendFeeGasPrice = storedFee
                     
                     waitCollectService.save(it)
                 }

@@ -45,7 +45,7 @@ class EvmSignedEnvelopeTest {
         )
         assertThat(EvmSignedEnvelope.validate(Numeric.toHexString(web3j), null, expected).hash)
             .isEqualTo(Numeric.toHexString(Hash.sha3(web3j)))
-        // This exact RC12 pure codec entry signs a test vector without any keystore.
+        // This packaged pure codec entry signs a test vector without any keystore.
         val legacy = EthereumTransaction(nonce, gasPrice, gasLimit, to, value, "0x")
         val method = EthereumTransaction::class.java.getDeclaredMethod("signTransaction", Int::class.javaPrimitiveType, ByteArray::class.java)
         check(method.trySetAccessible())

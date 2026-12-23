@@ -20,6 +20,7 @@ import com.wallet.biz.utils.ETHUtils
 import com.wallet.biz.utils.EvmWithdrawalBudget
 import com.wallet.biz.utils.OMNIUtils
 import com.wallet.biz.utils.TRONUtils
+import com.wallet.biz.utils.TronSpendUnits
 import com.wallet.biz.xservice.WalletXService
 import com.wallet.entity.domain.Address
 import com.wallet.entity.domain.Token
@@ -287,8 +288,8 @@ class CollectServiceImpl : CollectService{
         walletWaitCollect.tokenSymbol = TokenSymbolKey.MUST_NULL
         val list = waitCollectService.getByBean(walletWaitCollect)
         list.forEach loop@{
-            val realAmount = tronUtils.getBalance(it.address)
-            val balance = realAmount.multiply(BigDecimal.TEN.pow(6)).toLong()
+            val balance = api.accountBalanceSun(it.address)
+            val realAmount = balance.toBigDecimal().movePointLeft(TronSpendUnits.SUN_DECIMALS)
             
             val token = cacheService.getWalletToken(ChainType.TRON, ChainType.TRON)
             var minCollect = token.minCollect
@@ -335,47 +336,47 @@ class CollectServiceImpl : CollectService{
         val walletToken = Token()
         walletToken.chainType = ChainType.TRON
         walletTokenService.getByBean(walletToken).forEach { token ->
-            if(token.tokenAddress==null)return@forEach
-            val decimals = api.contractDecimals(token.tokenAddress)
-            
+            if (token.tokenAddress.isNullOrBlank()) return@forEach
             val walletWaitCollect = WaitCollect()
             walletWaitCollect.chainType = ChainType.TRON
             walletWaitCollect.tokenSymbol = token.tokenSymbol
-            val list = waitCollectService.getByBean(walletWaitCollect)
-            list.forEach loop@{
-                if (it.sendFee == 1) {
-                    val realAmount = tronUtils.getContractBalance(token.tokenAddress, it.address)
-                    val balance = realAmount.multiply(BigDecimal.TEN.pow(decimals)).toLong()
-                    val walletAddress = Address()
-                    walletAddress.chainType = ChainType.TRON
-                    walletAddress.address = it.address
-                    val walletCode = addressService.findByBean(walletAddress).first().walletCode
-                    
-                    val privateKey = hsmRequest.exportWallet(walletCode, KeyType.PRIVATE)
-                    val waitCollectAddr =
-                        cacheService.getAdminAddress(AddressAdminKey.TRON_COLLECT).random().address
+            val ready = waitCollectService.getByBean(walletWaitCollect).filter { it.sendFee == 1 }
+            if (ready.isEmpty()) return@forEach
+            val fee = TronSpendUnits.contractFeeLimit(token.gasLimit)
+            val decimals = api.contractDecimals(token.tokenAddress)
+            ready.forEach {
+                val units = api.contractBalanceUnits(token.tokenAddress, it.address)
+                val realAmount = units.toBigDecimal().movePointLeft(decimals)
+                val balance = TronSpendUnits.token(realAmount, decimals)
+                val walletAddress = Address()
+                walletAddress.chainType = ChainType.TRON
+                walletAddress.address = it.address
+                val walletCode = addressService.findByBean(walletAddress).first().walletCode
+                
+                val privateKey = hsmRequest.exportWallet(walletCode, KeyType.PRIVATE)
+                val waitCollectAddr =
+                    cacheService.getAdminAddress(AddressAdminKey.TRON_COLLECT).random().address
 
-                    val res = api.easyTransferContractByPrivate(
-                        privateKey,
-                        token.tokenAddress,
-                        it.address,
-                        waitCollectAddr,
-                        balance,
-                        token.gasLimit
-                    )
-                    val txid = res["txid"].textValue()
-                    waitCollectService.clearByBean(it)
-                    
-                    walletXservice.saveWithReocord(
-                        realAmount,
-                        txid,
-                        waitCollectAddr,
-                        it.address,
-                        WithType.COLLECT,
-                        ChainType.TRON,
-                        ""
-                    )
-                }
+                val res = api.easyTransferContractByPrivate(
+                    privateKey,
+                    token.tokenAddress,
+                    it.address,
+                    waitCollectAddr,
+                    balance,
+                    fee
+                )
+                val txid = res["txid"].textValue()
+                waitCollectService.clearByBean(it)
+                
+                walletXservice.saveWithReocord(
+                    realAmount,
+                    txid,
+                    waitCollectAddr,
+                    it.address,
+                    WithType.COLLECT,
+                    ChainType.TRON,
+                    ""
+                )
             }
         }
         

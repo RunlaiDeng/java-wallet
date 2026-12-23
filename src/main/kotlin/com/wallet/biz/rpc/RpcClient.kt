@@ -122,7 +122,7 @@ class RpcClient {
         return url
     }
 
-    private fun getETHRpcUrl(): String {
+    internal fun getETHRpcUrl(): String {
         val url = cacheService.getSysConfig(SysConfigKey.ETH_RPC_URL)
         if (url.isBlank()) {
             logger.error("ETH RPC URL not configured")

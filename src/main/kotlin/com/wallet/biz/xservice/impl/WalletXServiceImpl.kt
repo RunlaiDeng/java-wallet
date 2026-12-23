@@ -22,6 +22,7 @@ import com.wallet.biz.service.*
 import com.wallet.biz.utils.EvmWithdrawalBudget
 import com.wallet.biz.utils.ETHUtils
 import com.wallet.biz.utils.OMNIUtils
+import com.wallet.biz.utils.TronSpendUnits
 import com.wallet.biz.xservice.WalletXService
 import com.wallet.entity.domain.*
 import tools.jackson.databind.JsonNode
@@ -503,11 +504,9 @@ open class WalletXServiceImpl : WalletXService, LogService() {
 
     private fun sendTRX(sendPo: SendPo): String {
         log("开始${ChainType.TRON}转币 转出地址:${sendPo.from} 转入地址:${sendPo.to} 数量:${sendPo.amount}")
-        log("获取${ChainType.TRON} api")
+        val amount = TronSpendUnits.native(sendPo.amount)
         val trxApi = rpcClient.trxApi()
-        log("获取${ChainType.TRON} 地址${sendPo.from}的私钥 ，私钥文件为${sendPo.fromWalletCode}")
         val privateKey = hsmRequest.exportWallet(sendPo.fromWalletCode!!, KeyType.PRIVATE)
-        val amount = (sendPo.amount!! * BigDecimal("1000000")).toLong()
         val node = trxApi.easyTransferByPrivate(privateKey, sendPo.to!!, amount)
         val txid = node["transaction"]["txID"].textValue()
         saveWithReocord(
@@ -524,26 +523,25 @@ open class WalletXServiceImpl : WalletXService, LogService() {
 
     private fun sendTRC20(sendPo: SendPo): String {
         log("开始${ChainType.TRON}代币${sendPo.symbol}转币 转出地址:${sendPo.from} 转入地址:${sendPo.to} 数量:${sendPo.amount}")
-        log("获取${ChainType.TRON} api")
-        val api = rpcClient.trxApi()
-        log("获取${ChainType.TRON} 地址${sendPo.from}的私钥 ，私钥文件为${sendPo.fromWalletCode}")
-        val privateKey = hsmRequest.exportWallet(sendPo.fromWalletCode!!, KeyType.PRIVATE)
         val walletToken = Token()
         walletToken.tokenSymbol = sendPo.symbol
         walletToken.chainType = ChainType.TRON
         val token =
-            walletTokenService.getByBean(walletToken).firstOrNull() ?: throw BizException(ErrorCode.NO_THIS_SYMBOL)
+            walletTokenService.getByBean(walletToken).singleOrNull() ?: throw BizException(ErrorCode.NO_THIS_SYMBOL)
+        val fee = TronSpendUnits.contractFeeLimit(token.gasLimit)
+        val api = rpcClient.trxApi()
         val decimals = api.contractDecimals(token.tokenAddress)
-        api.contractBalanceOf(token.tokenAddress, sendPo.from!!)
-
-        val balance = (sendPo.amount!! * BigDecimal.TEN.pow(decimals)).toLong()
+        val amount = TronSpendUnits.token(sendPo.amount, decimals)
+        val available = api.contractBalanceUnits(token.tokenAddress, sendPo.from!!)
+        if (available < amount.toBigInteger()) throw BizException(ErrorCode.INSUFFICIENT_BALANCE)
+        val privateKey = hsmRequest.exportWallet(sendPo.fromWalletCode!!, KeyType.PRIVATE)
         val node = api.easyTransferContractByPrivate(
             privateKey,
             token.tokenAddress,
             sendPo.from!!,
             sendPo.to!!,
-            balance,
-            token.gasLimit
+            amount,
+            fee
         )
         val txid = node["txid"].textValue()
         saveWithReocord(

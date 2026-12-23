@@ -1,6 +1,7 @@
 package com.wallet.biz.rpc
 
 import com.wallet.biz.domain.DecodedTransferInput
+import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.utils.BasicUtils
 import tools.jackson.databind.JsonNode
@@ -8,6 +9,7 @@ import tools.jackson.databind.json.JsonMapper
 import org.consenlabs.tokencore.foundation.utils.NumericUtil
 import org.slf4j.LoggerFactory
 import org.springframework.web.client.RestTemplate
+import java.math.BigInteger
 
 class TrxApi(val url: String, val restTemplate: RestTemplate) {
 
@@ -166,10 +168,50 @@ class TrxApi(val url: String, val restTemplate: RestTemplate) {
         return triggerConstantContract(contractAddress, "balanceOf(address)", address, parameter)
     }
 
-    fun contractDecimals(contractAddress: String): Int {
-        val node = triggerConstantContract(contractAddress, "decimals()", callAddress)
-        return NumericUtil.hexToBigInteger(node["constant_result"].first().textValue()).toInt()
+    /** Spending code must not reinterpret an unavailable read as a zero account balance. */
+    fun accountBalanceSun(address: String): Long = try {
+        val account = accounts(address)
+        val owner = account.get("address")
+        check(account.isObject && !account.has("Error") && owner?.isString == true && owner.asString() == address)
+        val balance = account.get("balance")
+        // Protobuf JSON may omit zero-valued fields, but only an identified
+        // successful account response can justify treating omission as zero.
+        if (balance == null) 0L
+        else {
+            val raw = when {
+                balance.isIntegralNumber -> balance.bigIntegerValue().toString()
+                balance.isString -> balance.asString()
+                else -> error("Invalid native balance type")
+            }
+            check(Regex("0|[1-9][0-9]{0,18}").matches(raw))
+            raw.toLong()
+        }
+    } catch (_: Exception) {
+        throw unavailable("TRON account balance could not be verified")
     }
+
+    fun contractBalanceUnits(contractAddress: String, address: String): BigInteger =
+        readConstantWord { contractBalanceOf(contractAddress, address) }
+
+    fun contractDecimals(contractAddress: String): Int {
+        val value = readConstantWord { triggerConstantContract(contractAddress, "decimals()", callAddress) }
+        if (value.bitLength() > 8) throw unavailable("TRC-20 decimals could not be verified")
+        return value.toInt()
+    }
+
+    private fun readConstantWord(query: () -> JsonNode): BigInteger = try {
+        val node = query()
+        val success = node.get("result")?.get("result")
+        val response = node.get("constant_result")
+        check(success?.isBoolean == true && success.asBoolean() && response?.isArray == true && response.size() == 1)
+        val word = response[0]
+        check(word.isString && Regex("[A-Fa-f0-9]{64}").matches(word.asString()))
+        word.asString().toBigInteger(16)
+    } catch (_: Exception) {
+        throw unavailable("TRC-20 contract response could not be verified")
+    }
+
+    private fun unavailable(message: String) = BizException(ErrorCode.API_NETWORK_BUSY.code, message)
 
     fun triggerConstantContract(contractAddress: String, functionSelector: String, ownerAddress: String): JsonNode {
         val map = hashMapOf(

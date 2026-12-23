@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '21.0.13+2' # Same Temurin build as the pinned Tokencore artifact.
       - uses: gradle/actions/setup-gradle@d9d69bd53b82c40a04b07db222e699e178d0a04e # v6.5.0
         with:
           validate-wrappers: true
@@ -54,6 +54,7 @@ jobs:
           path: |
             build/test-results/outbound-mysql/TEST-com.wallet.test.OutboundLedgerTest.xml
             build/test-results/outbound-mysql/TEST-com.wallet.test.EvmDurableCoordinatorTest.xml
+            build/test-results/outbound-mysql/TEST-com.wallet.test.EvmReceiptObservationTest.xml
           if-no-files-found: ignore
       - name: Exercise withdrawal policy through the compiled wallet and disposable MySQL
         run: bash .github/ci/test-withdrawal-policy-compose.sh

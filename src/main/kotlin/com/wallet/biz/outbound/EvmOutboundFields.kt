@@ -6,7 +6,7 @@ import java.math.BigInteger
 import java.util.Locale
 
 internal object EvmOutboundFields {
-    // Pinned Tokencore RC12 computes the legacy EIP-155 recovery value in a signed Int.
+    // Preserve the gateway's historic chain-ID range for legacy and external signers.
     private val maxChain = BigInteger.valueOf(1_073_741_805)
     private val terminalNonce = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE)
     private val jsSafe = BigInteger.ONE.shiftLeft(53).subtract(BigInteger.ONE)
