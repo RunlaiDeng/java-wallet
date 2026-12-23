@@ -33,6 +33,9 @@ jobs:
           expected="$(sed -n 's/^tokencore\.jar=//p' gradle/tokencore-candidate.properties)"
           actual="$(unzip -p "$jar" "BOOT-INF/lib/tokencore-${core_version}.jar" | sha256sum | cut -d' ' -f1)"
           test "$actual" = "$expected"
+          if jar tf "$jar" | grep -E 'BOOT-INF/lib/tokencore-(bitcoin|ton|cardano)-'; then
+            echo 'An optional Core module was linked without a backend integration'; exit 1
+          fi
           if jar tf "$jar" | grep -E 'BOOT-INF/lib/(bitcoin-cash-converter-|FilecoinJ-|trident-0\.0\.3|okhttp-[23]\.|querydsl-jpa-5\.)'; then
             echo 'Outdated dependency present in wallet JAR'; exit 1
           fi

@@ -6,7 +6,9 @@ this review (`f2027359c9ea098541750d216aa20bc6757ef1e2`) ran
 [official CI](https://github.com/RunlaiDeng/java-wallet/actions/runs/51442173537):
 202 standard tests and 40 independently reported MySQL tests passed; the
 compiled-JAR / MySQL smoke checks also passed. These are local, disposable
-fixtures, not a real payment or live-chain audit.
+fixtures, not a real payment or live-chain audit. The separate RC27 consumer
+candidate re-verifies this baseline against an exact unpublished upstream
+artifact, without promoting the master pin or enabling new chain routes.
 
 ## Implemented routes versus verified operation
 

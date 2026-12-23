@@ -3,8 +3,8 @@
 ## Verified scope
 
 This is a source compatibility and acceptance checklist, **not** an
-implementation of the new signer. Java Wallet still uses the checksum-pinned,
-unpublished TokenCore 3.0.0-rc.26 artifact in
+implementation of the new signer. This separate Wallet consumer candidate uses
+the checksum-pinned, unpublished TokenCore 3.0.0-rc.27 artifact in
 [gradle/tokencore-candidate.properties](../gradle/tokencore-candidate.properties).
 TokenCore
 [329883f](https://github.com/RunlaiDeng/tokencore/commit/329883fa9a749e648476afc8d6e8c765874d217f)
@@ -12,7 +12,8 @@ adds an independently VM-tested native BCH offline payment and network-specific
 CashAddress implementation. Its six legacy Bitcoin signing entry points
 intentionally reject BCH; the new component does not perform node discovery,
 broadcast, custody, chain confirmation, fee selection or HD/token spending.
-This Core change has **not** been integrated into Java Wallet. No BCH chain,
+The guard is present in the RC27 dependency, but the dedicated typed BCH
+backend adapter has **not** been integrated into Java Wallet. No BCH chain,
 signer, scheduler or withdrawal is enabled by this documentation or the
 read-only inventory update.
 
@@ -28,9 +29,9 @@ read-only inventory update.
 
 ## Acceptance gates before using a new Core artifact
 
-1. Keep the current RC26 dependency until the separately verified Core release
-   and exact corresponding artifacts are ready. Verify the new packaged
-   dependency and its compatibility across existing routes before selecting it.
+1. Verify the new packaged RC27 dependency independently against existing
+   wallet routes before selecting it for master. The existing RC26 master
+   must not move merely because a separate source/release candidate is green.
 2. Implement and verify a dedicated BCH-only backend separately from the
    existing BTC, BSV and Omni implementations. Confirm authorization,
    node/network and previous-output evidence, native-only input constraints,
