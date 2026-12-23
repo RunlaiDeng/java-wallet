@@ -55,6 +55,33 @@ in the process, and the database limits the query. The response shape and
 existing authorization checks are unchanged. This does not reconstruct
 missing old entries or audit other legacy administration routes.
 
+### Write-only confidential configuration display
+
+The authenticated RPC configuration reads and related audit responses use
+`****` for any nonempty URL, username, password or API key instead of
+revealing all or any part of the configured value. A URL's host, path,
+userinfo or query can carry a credential; no component is considered safe
+by default. New RPC audit rows store only the marker; known historical RPC
+audit rows are masked on read and are not rewritten. Historical database
+rows, backups and logs are not retroactively sanitized.
+
+The legacy system configuration list also masks endpoint URLs, notification
+salts and unrecognized configuration keys by default. Reviewed
+non-credential settings remain readable. The response keeps the usual fields,
+and a legacy editor's returned marker means keep the existing value.
+Sending that marker to update a typed RPC URL is an error. Configuration
+renames cannot cross the confidential/readable classification boundary.
+These display routes and the audit list return `Cache-Control: no-store`.
+
+The existing `allowUpdateRpcByAdmin=false` policy now also prevents legacy
+RPC endpoint value/key changes and deletion, including the TRON HTTP API
+and the configured Ethereum fee fallback. Non-value metadata edits remain
+possible. The existing authentication, IP and dedicated deposit-reader
+restrictions still apply; this is not a new administrator role model,
+database encryption, request-transport secrecy or complete audit-history
+cleanup. Review any historical credential exposure and rotate affected
+credentials when appropriate.
+
 ### Historical dashboard aggregates
 
 The existing authenticated `GET /admin/get_dashboard` returns the same row

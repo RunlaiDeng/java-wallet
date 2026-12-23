@@ -22,6 +22,7 @@ import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.annotation.Resource
 import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.GetMapping
@@ -39,23 +40,25 @@ class AdminController {
 
     @GetMapping("config/rpc")
     @Operation(summary = "RPC配置")
-    fun getRpcConfig(): TokenResponse<Map<String, String>> {
+    fun getRpcConfig(response: HttpServletResponse): TokenResponse<Map<String, String>> {
+        response.setHeader("Cache-Control", "no-store")
         val map = walletRpcConfigRepository.findAll().associate { cfg ->
-            cfg.chain to maskSensitive("${cfg.chain}_RPC_URL", cfg.rpcUrl ?: "")
+            cfg.chain to (AdminConfigRedaction.mask(cfg.rpcUrl) ?: "")
         }
         return TokenResponse(map)
     }
 
     @GetMapping("config/rpc/{chain}")
     @Operation(summary = "按链获取RPC配置")
-    fun getRpcConfigByChain(@PathVariable chain: String): TokenResponse<Map<String, String>> {
+    fun getRpcConfigByChain(@PathVariable chain: String, response: HttpServletResponse): TokenResponse<Map<String, String>> {
+        response.setHeader("Cache-Control", "no-store")
         val cfg = walletRpcConfigRepository.findByChain(chain)
         return TokenResponse(mapOf(
             "chain" to chain,
-            "rpcUrl" to maskSensitive("RPC_URL", cfg?.rpcUrl ?: ""),
-            "rpcUsername" to (cfg?.rpcUsername ?: ""),
-            "rpcPassword" to maskSensitive("RPC_PASSWORD", cfg?.rpcPassword ?: ""),
-            "rpcApiKey" to maskSensitive("RPC_API_KEY", cfg?.rpcApiKey ?: "")
+            "rpcUrl" to (AdminConfigRedaction.mask(cfg?.rpcUrl) ?: ""),
+            "rpcUsername" to (AdminConfigRedaction.mask(cfg?.rpcUsername) ?: ""),
+            "rpcPassword" to (AdminConfigRedaction.mask(cfg?.rpcPassword) ?: ""),
+            "rpcApiKey" to (AdminConfigRedaction.mask(cfg?.rpcApiKey) ?: "")
         ))
     }
 
@@ -63,9 +66,9 @@ class AdminController {
     @PutMapping("config/rpc")
     @Operation(summary = "更新RPC配置")
     fun putRpcConfig(@RequestParam chain: String, @RequestParam rpcUrl: String): TokenResponse<Any> {
-        val sec = walletSecurityConfigRepository.findAll().firstOrNull()
-        if (sec != null && sec.allowUpdateRpcByAdmin == false) {
-            throw BizException(ErrorCode.ERROR_PARAM.code, "rpc update forbidden by security policy")
+        requireRpcConfigWritable()
+        if (rpcUrl.trim() == AdminConfigRedaction.MASK) {
+            throw BizException(ErrorCode.ERROR_PARAM.code, "The display mask is not an RPC URL")
         }
         val item = walletRpcConfigRepository.findByChain(chain) ?: WalletRpcConfig().also { it.chain = chain }
         item.rpcUrl = rpcUrl
@@ -196,12 +199,14 @@ class AdminController {
 
     @GetMapping("config/audit-logs")
     @Operation(summary = "审计日志")
-    fun getAuditLogs(): TokenResponse<List<Map<String, String>>> {
+    fun getAuditLogs(response: HttpServletResponse): TokenResponse<List<Map<String, String>>> {
+        response.setHeader("Cache-Control", "no-store")
         val dbLogs = walletAdminAuditLogRepository.findTop200ByOrderByIdDesc().map {
             mapOf(
                 "action" to (it.action ?: ""),
                 "key" to (it.targetKey ?: ""),
-                "value" to (it.afterValue ?: ""),
+                "value" to if (it.action == "UPDATE_RPC_CONFIG")
+                    (AdminConfigRedaction.mask(it.afterValue) ?: "") else (it.afterValue ?: ""),
                 "operator" to (it.operator ?: "system"),
                 "time" to (it.createTime?.toInstant()?.toString() ?: "")
             )
@@ -340,9 +345,9 @@ class AdminController {
 
     @GetMapping("get_sys_config_list")
     @Operation(summary = "获取配置列表")
-    fun getSysConfigList(): TokenResponse<List<Config>> {
-        val list = adminXService.getSysConfigList()
-        return TokenResponse(list)
+    fun getSysConfigList(response: HttpServletResponse): TokenResponse<List<AdminConfigView>> {
+        response.setHeader("Cache-Control", "no-store")
+        return TokenResponse(adminXService.getSysConfigList().map(AdminConfigRedaction::legacyView))
     }
 
     @GetMapping("get_white_list")
@@ -450,16 +455,36 @@ class AdminController {
         return TokenResponse()
     }
 
+    @Transactional
     @PostMapping("edit_config")
     @Operation(summary = "编辑系统配置")
     fun editConfig(sysConfig: Config): TokenResponse<Any> {
+        val current = sysConfig.id?.let(configService::getById) ?: throw BizException(ErrorCode.ERROR_PARAM)
+        val requestedKey = sysConfig.configKey ?: current.configKey
+        val confidential = AdminConfigRedaction.protectedLegacy(current.configKey)
+        if (confidential != AdminConfigRedaction.protectedLegacy(requestedKey)) {
+            throw BizException(ErrorCode.ERROR_PARAM.code, "Cannot rename a configuration across the confidential display boundary")
+        }
+        // The legacy editor posts an entire row even for metadata edits. A
+        // returned mask is a keep-existing instruction, never stored as a value.
+        if (confidential && sysConfig.configValue == AdminConfigRedaction.MASK) sysConfig.configValue = null
+        val changed = requestedKey != current.configKey ||
+            (sysConfig.configValue != null && sysConfig.configValue != current.configValue)
+        if (changed && (AdminConfigRedaction.legacyRpcEndpoint(current.configKey) ||
+                AdminConfigRedaction.legacyRpcEndpoint(requestedKey))) {
+            requireRpcConfigWritable()
+        }
         adminXService.editConfig(sysConfig)
         return TokenResponse()
     }
 
+    @Transactional
     @PostMapping("del_config")
     @Operation(summary = "删除系统配置")
     fun delConfig(id: Long): TokenResponse<Any> {
+        if (AdminConfigRedaction.legacyRpcEndpoint(configService.getById(id)?.configKey)) {
+            requireRpcConfigWritable()
+        }
         adminXService.delConfig(id)
         return TokenResponse()
     }
@@ -526,8 +551,15 @@ class AdminController {
         }
     }
 
+    private fun requireRpcConfigWritable() {
+        val sec = walletSecurityConfigRepository.findAll().firstOrNull()
+        if (sec?.allowUpdateRpcByAdmin == false) {
+            throw BizException(ErrorCode.ERROR_PARAM.code, "rpc update forbidden by security policy")
+        }
+    }
+
     private fun audit(action: String, key: String, value: String) {
-        val masked = maskSensitive(key, value)
+        val masked = if (action == "UPDATE_RPC_CONFIG") AdminConfigRedaction.mask(value) else maskSensitive(key, value)
         val actor = (request.getAttribute("user") as? User)?.id?.toString() ?: "system"
         // Persist exactly one durable record in the same transaction as the
         // configuration change. A failed insert must abort the write, not

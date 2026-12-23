@@ -108,6 +108,49 @@ DELETE FROM address WHERE chain_type='DASHBOARD_FIXTURE';
 DELETE FROM withdraw WHERE chain_type='DASHBOARD_FIXTURE';
 SQL
 echo 'MySQL 8.4: dashboard preserves exact chain labels, unknown buckets and historical row counts through the packaged JAR.'
+# Test write-only configuration with synthetic non-resolving endpoints only.
+rpc_fixture_old='https://fixture-userinfo:fixture-not-a-secret@rpc.invalid/fixture-opaque-path?key=fixture-query'
+rpc_fixture_new='https://fixture-other.invalid/fixture-opaque-replacement'
+"${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' <<SQL
+INSERT INTO wallet_rpc_config (chain,rpc_url,rpc_username,rpc_password,rpc_api_key) VALUES
+ ('REDACTION_FIXTURE','$rpc_fixture_old','fixture-display-user','synthetic-password','synthetic-api-key');
+INSERT INTO wallet_admin_audit_log (action,target_key,after_value,operator) VALUES ('UPDATE_RPC_CONFIG','REDACTION_FIXTURE','$rpc_fixture_old','18');
+INSERT INTO config (config_key,config_value,description) VALUES ('REDACTION_FIXTURE_RPC_URL','$rpc_fixture_old','fixture');
+SQL
+curl --noproxy '*' -fsS "${other[@]}" "$base/admin/config/rpc" | jq -e '.data.REDACTION_FIXTURE == "****"'
+curl --noproxy '*' -fsS "${other[@]}" "$base/admin/config/rpc/REDACTION_FIXTURE" | jq -e '
+  .code == 200 and .data.rpcUrl == "****" and .data.rpcUsername == "****" and
+  .data.rpcPassword == "****" and .data.rpcApiKey == "****"'
+rpc_update() {
+  curl --noproxy '*' -fsS -G -X PUT "${other[@]}" --data-urlencode 'chain=REDACTION_FIXTURE' --data-urlencode "rpcUrl=$1" "$base/admin/config/rpc"
+}
+rpc_update "$rpc_fixture_new" | jq -e '.code == 200'
+rpc_update '****' | jq -e '.code == 501'
+curl --noproxy '*' -fsS "${other[@]}" "$audit" | jq -e '(.data|map(select(.action=="UPDATE_RPC_CONFIG" and .key=="REDACTION_FIXTURE") | .value)) == ["****","****"]'
+legacy_id=$(curl --noproxy '*' -fsS "${other[@]}" "$base/admin/get_sys_config_list" | jq -er '.data[] | select(.configKey == "REDACTION_FIXTURE_RPC_URL" and .configValue == "****") | .id')
+[[ "$legacy_id" =~ ^[0-9]+$ ]]
+legacy_edit() {
+  curl --noproxy '*' -fsS -X POST "${other[@]}" --data-urlencode "id=$legacy_id" --data-urlencode "configValue=$1" --data-urlencode 'description=fixture-metadata-edit' "$base/admin/edit_config"
+}
+legacy_edit '****' | jq -e '.code == 200'
+"${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' <<SQL
+INSERT INTO wallet_security_config (id,allow_update_rpc_by_admin) VALUES (93,false);
+SQL
+rpc_update "$rpc_fixture_old" | jq -e '.code == 501'
+legacy_edit "$rpc_fixture_new" | jq -e '.code == 501'
+curl --noproxy '*' -fsS -X POST "${other[@]}" --data-urlencode "id=$legacy_id" "$base/admin/del_config" | jq -e '.code == 501'
+legacy_edit '****' | jq -e '.code == 200'
+[[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$base/admin/config/rpc/REDACTION_FIXTURE")" = 403 ]]
+redaction_state=$("${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -N -s' <<SQL
+SELECT CONCAT((SELECT rpc_url FROM wallet_rpc_config WHERE chain='REDACTION_FIXTURE'),'|',(SELECT config_value FROM config WHERE id=$legacy_id),'|',(SELECT after_value FROM wallet_admin_audit_log WHERE target_key='REDACTION_FIXTURE' ORDER BY id DESC LIMIT 1));
+DELETE FROM wallet_security_config WHERE id=93;
+DELETE FROM wallet_rpc_config WHERE chain='REDACTION_FIXTURE';
+DELETE FROM wallet_admin_audit_log WHERE target_key='REDACTION_FIXTURE';
+DELETE FROM config WHERE id=$legacy_id;
+SQL
+)
+[[ "$redaction_state" = "$rpc_fixture_new|$rpc_fixture_old|****" ]]
+echo 'MySQL 8.4: full endpoint redaction, historical/new audit masking, legacy editor value retention, existing RPC update policy and role restrictions passed.'
 first="$(curl --noproxy '*' -fsS "${reader[@]}" "$pending?limit=1")"
 [[ "$first" = "$(curl --noproxy '*' -fsS "${reader[@]}" "$pending?limit=1")" ]]
 jq -e 'length == 1 and .[0].id == "9007199254740993" and .[0].amount == "42.250000000000000001"' <<< "$first"
