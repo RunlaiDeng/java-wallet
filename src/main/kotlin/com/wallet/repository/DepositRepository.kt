@@ -10,6 +10,17 @@ import org.springframework.data.querydsl.QuerydslPredicateExecutor
 
 interface DepositRepository : JpaRepository<Deposit, Long>,
     QuerydslPredicateExecutor<Deposit> {
+    // Group exact chain strings even under a case-insensitive MySQL collation.
+    // MIN returns the original text inside that binary group; the grouped
+    // length disambiguates trailing padding from dialect-specific casts.
+    @Query("""
+        select new com.wallet.repository.DepositDashboardBucket(
+            min(d.chainType), year(d.createdAt), month(d.createdAt), count(d.id))
+        from Deposit d
+        group by cast(d.chainType as Binary(1020)), length(d.chainType), year(d.createdAt), month(d.createdAt)
+    """)
+    fun dashboardBuckets(): List<DepositDashboardBucket>
+
     fun findByIsUploadOrderByIdAsc(isUpload: Int, pageable: Pageable): List<Deposit>
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
@@ -26,3 +37,6 @@ interface DepositRepository : JpaRepository<Deposit, Long>,
 
     fun existsByIdAndIsUpload(id: Long, isUpload: Int): Boolean
 }
+
+/** One aggregate row per exact chain and stored calendar month. */
+data class DepositDashboardBucket(val chain: String?, val year: Int?, val month: Int?, val entries: Long)

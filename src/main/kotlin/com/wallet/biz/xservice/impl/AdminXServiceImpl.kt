@@ -57,31 +57,7 @@ class AdminXServiceImpl : AdminXService {
         return walletTokenService.findAll()
     }
 
-    override fun getDashboard(): Map<String, Any> {
-        val addressCount = addressService.findAll().size
-        val deposits = depositService.findAll()
-        val depositCount = deposits.size
-        val withdrawCount = withdrawService.findAll().size
-        val totalTx = depositCount + withdrawCount
-
-        val pieGroup = deposits.groupBy { it.chainType ?: "UNKNOWN" }
-        val pieChart = mapOf("labels" to pieGroup.keys.toList(), "data" to pieGroup.values.map { it.size })
-
-        val areaGroup = deposits.groupBy {
-            val date = it.createdAt
-            if (date != null) "${date.year + 1900}-${date.month + 1}" else "unknown"
-        }
-        val areaChart = mapOf("labels" to areaGroup.keys.toList(), "data" to areaGroup.values.map { it.size })
-
-        return mapOf(
-            "totalAddress" to addressCount,
-            "totalDeposit" to depositCount,
-            "totalWithdraw" to withdrawCount,
-            "totalTx" to totalTx,
-            "pieChart" to pieChart,
-            "areaChart" to areaChart
-        )
-    }
+    override fun getDashboard(): Map<String, Any> = dashboardStatistics.snapshot()
 
     override fun addAddrAdmin(type: Int, address: String, chainType: String) {
         val addrAdmin = AddressAdmin()
@@ -138,6 +114,8 @@ class AdminXServiceImpl : AdminXService {
     override fun delWhite(id: Long) {
         whiteService.del(id)
     }
+
+    @Autowired lateinit var dashboardStatistics: AdminDashboardStatistics
 
     @Autowired lateinit var addressAdminService: AddressAdminService
     @Autowired lateinit var depositService: DepositService

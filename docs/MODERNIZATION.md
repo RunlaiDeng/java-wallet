@@ -55,6 +55,21 @@ in the process, and the database limits the query. The response shape and
 existing authorization checks are unchanged. This does not reconstruct
 missing old entries or audit other legacy administration routes.
 
+### Historical dashboard aggregates
+
+The existing authenticated `GET /admin/get_dashboard` returns the same row
+counts and charts without loading all address, deposit and withdrawal entities.
+A read-only repeatable-read snapshot fetches two scalar counts and grouped
+deposit counts. The same grouped rows produce the deposit total and both
+charts, rather than counting one snapshot and graphing another. Exact chain
+strings (including case and blank entries) are distinct; null remains
+the legacy `UNKNOWN` bucket. The date labels group by the stored calendar
+month, sorted chronologically with the legacy `unknown` bucket last.
+The chart totals still count historical records, including unconfirmed and
+already delivered deposits; they are not amounts, balances, or settlement
+counts. The database may still scan historical rows, but the application
+receives only scalar/grouped results instead of the entire tables.
+
 ### Watch-only address import acknowledgment
 
 The optional sync worker retires a pending watch-only import only when its

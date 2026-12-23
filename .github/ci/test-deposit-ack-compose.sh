@@ -79,6 +79,35 @@ ALTER TABLE wallet_admin_audit_log DROP CHECK fixture_audit_failure;
 SQL
 )
 [[ "$rollback" = "1000:0:2" ]]
+# Verify the real read-only dashboard with MySQL's default case-insensitive
+# collation. Same-month ETHEREUM versus ethereum must remain separate.
+dashboard="$base/admin/get_dashboard"
+"${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' <<SQL
+UPDATE deposit SET created_at='2025-12-15 12:00:00' WHERE id IN (9007199254740993,9007199254740994);
+INSERT INTO address (address,chain_type) VALUES ('dashboard-fixture-1','DASHBOARD_FIXTURE'),('dashboard-fixture-2','DASHBOARD_FIXTURE'),('dashboard-fixture-3','DASHBOARD_FIXTURE');
+INSERT INTO withdraw (hash,chain_type) VALUES ('dashboard-fixture-1','DASHBOARD_FIXTURE'),('dashboard-fixture-2','DASHBOARD_FIXTURE');
+INSERT INTO deposit (hash,chain_type,address,created_at,is_upload) VALUES
+ ('dashboard-fixture-1','ETHEREUM','dashboard-a','2025-12-15 12:00:00',1),
+ ('dashboard-fixture-2','ethereum','dashboard-a','2025-12-15 12:00:00',1),
+ ('dashboard-fixture-3',NULL,'dashboard-a',NULL,1),
+ ('dashboard-fixture-4','UNKNOWN','dashboard-a',NULL,1),
+ ('dashboard-fixture-5','','dashboard-a','2026-02-15 12:00:00',1),
+ ('dashboard-fixture-6','ETHEREUM ','dashboard-a','2025-12-15 12:00:00',1);
+SQL
+curl --noproxy '*' -fsS "${other[@]}" "$dashboard" | jq -e '
+  .code == 200 and .data.totalAddress == 3 and .data.totalDeposit == 8 and
+  .data.totalWithdraw == 2 and .data.totalTx == 10 and
+  .data.pieChart.labels == ["","ETHEREUM","ETHEREUM ","UNKNOWN","ethereum"] and
+  .data.pieChart.data == [1,3,1,2,1] and
+  .data.areaChart.labels == ["2025-12","2026-2","unknown"] and
+  .data.areaChart.data == [5,1,2]'
+[[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$dashboard")" = 403 ]]
+"${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' <<SQL
+DELETE FROM deposit WHERE hash IN ('dashboard-fixture-1','dashboard-fixture-2','dashboard-fixture-3','dashboard-fixture-4','dashboard-fixture-5','dashboard-fixture-6');
+DELETE FROM address WHERE chain_type='DASHBOARD_FIXTURE';
+DELETE FROM withdraw WHERE chain_type='DASHBOARD_FIXTURE';
+SQL
+echo 'MySQL 8.4: dashboard preserves exact chain labels, unknown buckets and historical row counts through the packaged JAR.'
 first="$(curl --noproxy '*' -fsS "${reader[@]}" "$pending?limit=1")"
 [[ "$first" = "$(curl --noproxy '*' -fsS "${reader[@]}" "$pending?limit=1")" ]]
 jq -e 'length == 1 and .[0].id == "9007199254740993" and .[0].amount == "42.250000000000000001"' <<< "$first"
