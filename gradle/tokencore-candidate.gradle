@@ -34,7 +34,7 @@ FileChannel.open(new File(cache, 'prepare.lock').toPath(), StandardOpenOption.CR
   channel.lock().withCloseable {
     // Only materialize the complete allowlisted JAR/POM pairs; never extract arbitrary paths.
     new ZipFile(pinnedArchive).withCloseable { zip ->
-      ['tokencore', 'tokencore-ton', 'tokencore-cardano'].each { module ->
+      ['tokencore', 'tokencore-bitcoin', 'tokencore-ton', 'tokencore-cardano'].each { module ->
         ['jar', 'pom'].each { extension ->
           def name = "${module}-${version}.${extension}"
           def member = "io/github/runlaideng/${module}/${version}/${name}"
