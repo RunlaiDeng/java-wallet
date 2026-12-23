@@ -23,6 +23,7 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.annotation.Resource
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
@@ -35,7 +36,6 @@ import org.springframework.web.bind.annotation.RestController
 @Tag(name = "Admin API", description = "管理后台接口")
 @RequestMapping("admin")
 class AdminController {
-    private val auditLogs = java.util.Collections.synchronizedList(mutableListOf<Map<String, String>>())
 
     @GetMapping("config/rpc")
     @Operation(summary = "RPC配置")
@@ -59,6 +59,7 @@ class AdminController {
         ))
     }
 
+    @Transactional
     @PutMapping("config/rpc")
     @Operation(summary = "更新RPC配置")
     fun putRpcConfig(@RequestParam chain: String, @RequestParam rpcUrl: String): TokenResponse<Any> {
@@ -97,6 +98,7 @@ class AdminController {
         ))
     }
 
+    @Transactional
     @PutMapping("config/scheduler")
     @Operation(summary = "更新调度配置")
     fun putSchedulerConfig(
@@ -131,6 +133,7 @@ class AdminController {
         return TokenResponse(map)
     }
 
+    @Transactional
     @PutMapping("config/chains")
     @Operation(summary = "更新链配置")
     fun putChainConfig(
@@ -174,6 +177,7 @@ class AdminController {
         ))
     }
 
+    @Transactional
     @PutMapping("config/security")
     @Operation(summary = "更新安全配置")
     fun putSecurityConfig(
@@ -193,7 +197,7 @@ class AdminController {
     @GetMapping("config/audit-logs")
     @Operation(summary = "审计日志")
     fun getAuditLogs(): TokenResponse<List<Map<String, String>>> {
-        val dbLogs = walletAdminAuditLogRepository.findAll().takeLast(200).reversed().map {
+        val dbLogs = walletAdminAuditLogRepository.findTop200ByOrderByIdDesc().map {
             mapOf(
                 "action" to (it.action ?: ""),
                 "key" to (it.targetKey ?: ""),
@@ -202,7 +206,7 @@ class AdminController {
                 "time" to (it.createTime?.toInstant()?.toString() ?: "")
             )
         }
-        return TokenResponse((dbLogs + auditLogs).take(200))
+        return TokenResponse(dbLogs)
     }
 
 
@@ -227,6 +231,7 @@ class AdminController {
         ))
     }
 
+    @Transactional
     @PutMapping("config/sweep")
     @Operation(summary = "更新归集配置")
     fun putSweepConfig(@RequestParam chain: String, @RequestParam sweepEnabled: Boolean, @RequestParam sweepToAddress: String, @RequestParam minSweepAmount: String, @RequestParam reserveAmount: String): TokenResponse<Any> {
@@ -266,6 +271,7 @@ class AdminController {
         ))
     }
 
+    @Transactional
     @PutMapping("config/withdraw")
     @Operation(summary = "Update withdrawal policy (requires configured policy administrator)",
         description = "Manual review blocks withdrawals. A positive daily cap requires opt-in durable mode and a plain native EVM withdrawal.")
@@ -305,6 +311,7 @@ class AdminController {
         ))
     }
 
+    @Transactional
     @PutMapping("config/fee-supply")
     @Operation(summary = "更新手续费补充配置")
     fun putFeeSupplyConfig(@RequestParam chain: String, @RequestParam feeSupplyEnabled: Boolean, @RequestParam feeSupplyFromAddress: String, @RequestParam minGasBalance: String, @RequestParam targetGasBalance: String): TokenResponse<Any> {
@@ -522,17 +529,18 @@ class AdminController {
     private fun audit(action: String, key: String, value: String) {
         val masked = maskSensitive(key, value)
         val actor = (request.getAttribute("user") as? User)?.id?.toString() ?: "system"
-        auditLogs.add(mapOf("action" to action, "key" to key, "value" to masked, "operator" to actor, "time" to java.time.Instant.now().toString()))
-        runCatching {
-            val log = WalletAdminAuditLog()
-            log.action = action
-            log.targetKey = key
-            log.afterValue = masked
-            log.operator = actor
-            log.requestIp = request.remoteAddr
-            log.userAgent = request.getHeader("User-Agent") ?: ""
-            walletAdminAuditLogRepository.save(log)
-        }
+        // Persist exactly one durable record in the same transaction as the
+        // configuration change. A failed insert must abort the write, not
+        // report success with an in-memory-only audit entry.
+        val log = WalletAdminAuditLog()
+        log.action = action
+        log.targetKey = key
+        log.afterValue = masked
+        log.operator = actor
+        log.requestIp = request.remoteAddr
+        // Fit both the current schema and the JPA-default 255-character column.
+        log.userAgent = request.getHeader("User-Agent")?.take(255) ?: ""
+        walletAdminAuditLogRepository.saveAndFlush(log)
     }
 
     private fun maskSensitive(key: String, value: String): String {

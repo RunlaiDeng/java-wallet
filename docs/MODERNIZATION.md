@@ -42,6 +42,19 @@ progress, transaction settlement, or overall wallet health. These metrics are
 in-process, reset on restart, and expose no exception text or RPC data. They
 are not present in the general Actuator scrape.
 
+### Durable configuration audit
+
+The seven configuration PUT routes (RPC, scheduler, chain, security, sweep,
+withdrawal policy and fee supply) commit their configuration row and audit
+entry in the same database transaction. If the audit insert cannot be
+persisted, the configuration change is rolled back and the existing error
+envelope reports failure. The authenticated `GET /admin/config/audit-logs`
+returns at most the newest 200 durable rows by descending audit ID. No
+second in-memory copy is appended, no unbounded audit history is retained
+in the process, and the database limits the query. The response shape and
+existing authorization checks are unchanged. This does not reconstruct
+missing old entries or audit other legacy administration routes.
+
 ### Watch-only address import acknowledgment
 
 The optional sync worker retires a pending watch-only import only when its

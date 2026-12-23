@@ -58,6 +58,27 @@ curl --noproxy '*' -fsS "${other[@]}" "$inventory" | jq -e '
 curl --noproxy '*' -fsS "${other[@]}" "$legacy" | jq -e '.code == 200 and (.data.symbol | index("ORPHAN")) != null'
 [[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$inventory")" = 403 ]]
 echo 'MySQL 8.4: authenticated backend route inventory preserves exact catalog pairs and distinguishes undeclared routes.'
+# These are disabled test scheduler rows only. An audit write failure must roll
+# back the configuration edit itself, and the audit list must survive restart.
+audit="$base/admin/config/audit-logs"
+scheduler_update() {
+  curl --noproxy '*' -fsS -X PUT "${other[@]}" "$base/admin/config/scheduler?chain=$1&depositScanEnabled=false&depositScanIntervalMs=$2&sweepEnabled=false&sweepIntervalMs=1000&feeSupplyEnabled=false&feeSupplyIntervalMs=1000"
+}
+scheduler_update AUDIT_FIXTURE 1000 | jq -e '.code == 200'
+scheduler_update AUDIT_FIXTURE 2000 | jq -e '.code == 200'
+curl --noproxy '*' -fsS "${other[@]}" "$audit" | jq -e '.code == 200 and (.data | length) == 2 and (.data | map(.key)) == ["AUDIT_FIXTURE","AUDIT_FIXTURE"] and (.data | map(.operator)) == ["18","18"] and (.data | map(.value)) == ["false,2000,false,1000,false,1000","false,1000,false,1000,false,1000"]'
+"${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE"' <<SQL
+INSERT INTO wallet_scheduler_config (chain,deposit_scan_interval_ms) VALUES ('FAIL_EXISTING',1000);
+ALTER TABLE wallet_admin_audit_log ADD CONSTRAINT fixture_audit_failure CHECK (target_key NOT LIKE 'FAIL%');
+SQL
+scheduler_update FAIL_EXISTING 2000 | jq -e '.code != 200'
+scheduler_update FAIL_NEW 3000 | jq -e '.code != 200'
+rollback=$("${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -N -s' <<SQL
+SELECT CONCAT((SELECT deposit_scan_interval_ms FROM wallet_scheduler_config WHERE chain='FAIL_EXISTING'), ':', (SELECT COUNT(*) FROM wallet_scheduler_config WHERE chain='FAIL_NEW'), ':', (SELECT COUNT(*) FROM wallet_admin_audit_log));
+ALTER TABLE wallet_admin_audit_log DROP CHECK fixture_audit_failure;
+SQL
+)
+[[ "$rollback" = "1000:0:2" ]]
 first="$(curl --noproxy '*' -fsS "${reader[@]}" "$pending?limit=1")"
 [[ "$first" = "$(curl --noproxy '*' -fsS "${reader[@]}" "$pending?limit=1")" ]]
 jq -e 'length == 1 and .[0].id == "9007199254740993" and .[0].amount == "42.250000000000000001"' <<< "$first"
@@ -74,6 +95,8 @@ done
 for worker in "${workers[@]}"; do wait "$worker"; done
 "${compose[@]}" restart app
 health
+curl --noproxy '*' -fsS "${other[@]}" "$audit" | jq -e '(.data | map(.key)) == ["AUDIT_FIXTURE","AUDIT_FIXTURE"] and (.data | map(.value)) == ["false,2000,false,1000,false,1000","false,1000,false,1000,false,1000"]'
+echo 'MySQL 8.4: two unique durable config audit rows and transaction rollback on failed audit passed, including process restart.'
 curl --noproxy '*' -fsS "${reader[@]}" "$pending" | jq -e 'length == 1 and .[0].id == "9007199254740994"'
 [[ "$(curl --noproxy '*' -sS -X POST -o /dev/null -w '%{http_code}' "${reader[@]}" "$ack")" = 204 ]]
 echo 'MySQL 8.4: exact amounts, non-destructive poll, role rejection, concurrent ACK idempotency and process restart passed.'
