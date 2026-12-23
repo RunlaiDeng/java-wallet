@@ -35,7 +35,7 @@ repositories {
       }
     }
     filter {
-      ['tokencore', 'tokencore-ton', 'tokencore-cardano'].each { includeModule('io.github.runlaideng', it) }
+      ['tokencore', 'tokencore-bitcoin', 'tokencore-ton', 'tokencore-cardano'].each { includeModule('io.github.runlaideng', it) }
     }
   }
 }
