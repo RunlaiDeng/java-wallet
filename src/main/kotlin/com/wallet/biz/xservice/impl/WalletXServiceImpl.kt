@@ -22,7 +22,7 @@ import com.wallet.biz.outbound.WithdrawalPolicyGuard
 import com.wallet.biz.request.HsmRequest
 import com.wallet.biz.rpc.Erc20ObservedTransfer
 import com.wallet.biz.rpc.EvmExecutionStatus
-import com.wallet.biz.rpc.EvmObservedExecutionFee
+import com.wallet.biz.rpc.EvmObservedNativeDetail
 import com.wallet.biz.rpc.Erc20ObservedDetail
 import com.wallet.biz.rpc.RpcClient
 import com.wallet.biz.rpc.UtxoScriptRecipient
@@ -261,19 +261,13 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                     ChainType.ETHEREUM -> {
                         val rpc = rpcClient.ethRpc()
                         val transaction = rpc.ethGetTransactionByHash(getTransactionByHashPo.hash).send().result
-                        vo.fee = null
-                        if (getTransactionByHashPo.tokenAddress == null) {
-                            vo.txid = transaction.hash
-                            vo.from = transaction.from
-                            vo.to = transaction.to
-                            vo.value = transaction.value.toBigDecimal().divide(BigDecimal.TEN.pow(18))
-                            vo.fee = EvmObservedExecutionFee.read(rpc, getTransactionByHashPo.hash, transaction)
+                        listOf(if (getTransactionByHashPo.tokenAddress == null) {
+                            EvmObservedNativeDetail.read(rpc, getTransactionByHashPo.hash, transaction)
                         } else {
-                            return listOf(Erc20ObservedDetail.read(
+                            Erc20ObservedDetail.read(
                                 rpc, ethUtils, getTransactionByHashPo.hash, transaction, getTransactionByHashPo.tokenAddress!!
-                            ))
-                        }
-                        listOf(vo)
+                            )
+                        })
                     }
                     else -> throw BizException(ErrorCode.NO_THIS_CHAIN_TYPE)
                 }

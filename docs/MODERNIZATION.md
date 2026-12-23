@@ -61,6 +61,13 @@ an unknown fee (`null`), not zero and not the transaction's gas limit times
 its advertised price. This is an execution-gas observation, not a finality
 check, an L2 data-fee calculation, or a withdrawal/sweep estimate.
 
+The native detail routes use the same receipt to set `pass=true` and
+report the exact top-level transaction value only when the matching receipt
+explicitly succeeded. A revert, pending transaction, or missing/ambiguous
+evidence returns `pass=false` and no executed value. A reverted transaction
+can still report a verified fee. This is the top-level native value, not
+net delivery after internal calls or protocol finality.
+
 For direct ERC-20 `transfer` details, a token amount and `pass=true` require
 positive matching standard Transfer events in an explicitly successful receipt,
 with decimal precision read at its block. The signed input identifies the
