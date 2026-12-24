@@ -5,9 +5,10 @@ found password-rotation and backup-record identity defects. The separate
 [RC30 research adaptation](RC30_CONSUMER_RESEARCH.md) uses a new exact
 upstream artifact and has its own acceptance process.
 
-This is a separate consumer **research** candidate based on the verified
+This was a separate consumer **research** candidate based on the verified
 [joint RC27 Solana/Osmosis wallet candidate](https://github.com/RunlaiDeng/java-wallet/commit/c8b06b390b2eb347df5f7c20442e11ceff823abd).
-The RC26 wallet master and every RC27 candidate branch stay unchanged. The
+The RC26 wallet master and every RC27 candidate branch stayed unchanged during
+that isolated test. The default development source now uses RC30. The
 [RC27 official wallet tests](https://github.com/RunlaiDeng/java-wallet/actions/runs/51475388639)
 passed 240 standard and 40 real MySQL tests; this document does not count
 those results as RC28 evidence.
@@ -31,12 +32,12 @@ published archive SHA-256.
 | GPL corresponding source tar.gz | `21fb2b19f2548aae6232ac28c245f5b3ce149eb58bb81f0df3da09a6d57f3d42` |
 
 The unique Maven coordinate is `io.github.runlaideng:tokencore:3.0.0-rc.28`.
-All four module JAR/POM pairs remain independently pinned in
-[gradle/tokencore-candidate.properties](../gradle/tokencore-candidate.properties).
-Only core is linked. The official wallet workflow rebuilds the exact source
-before testing and verifies the nested library hash; no RC27 archive or cache
-entry is overwritten. The GPL source and build information is recorded in
-[THIRD-PARTY.md](../licenses/THIRD-PARTY.md).
+All four module JAR/POM pairs were independently pinned in the historical
+[RC28 pin](https://github.com/RunlaiDeng/java-wallet/blob/5591f2a93076cb8b9357612ece84d18786966242/gradle/tokencore-candidate.properties).
+Only core was linked. The official wallet workflow rebuilt the exact source
+before testing and verified the nested library hash; no RC27 archive or cache
+entry was overwritten. The historical GPL source and build information is recorded in
+[the RC28 THIRD-PARTY notice](https://github.com/RunlaiDeng/java-wallet/blob/5591f2a93076cb8b9357612ece84d18786966242/licenses/THIRD-PARTY.md).
 
 ## Compatibility scope
 

@@ -3,7 +3,7 @@
 ## Verified scope
 
 This is a source compatibility and acceptance checklist, **not** an
-implementation of the new signer. This separate Wallet consumer candidate uses
+implementation of the new signer. The default Wallet development source uses
 the checksum-pinned, unpublished TokenCore 3.0.0-rc.30 artifact in
 [gradle/tokencore-candidate.properties](../gradle/tokencore-candidate.properties).
 TokenCore
@@ -29,9 +29,10 @@ read-only inventory update.
 
 ## Acceptance gates before using a new Core artifact
 
-1. Verify the new packaged RC30 dependency independently against existing
-   wallet routes before selecting it for master. The existing RC26 master
-   must not move merely because a separate source/release candidate is green.
+1. The exact packaged RC30 dependency was independently verified against
+   existing wallet routes before its source-only promotion to master.
+   A future artifact or signer integration must pass the same independent
+   gates; a green Core component alone does not activate BCH operations.
 2. Implement and verify a dedicated BCH-only backend separately from the
    existing BTC, BSV and Omni implementations. Confirm authorization,
    node/network and previous-output evidence, native-only input constraints,

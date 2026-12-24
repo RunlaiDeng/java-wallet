@@ -1,11 +1,11 @@
 # Solana native balance observation (nonproduction research candidate)
 
 This document records the original RC27 research baseline and its historical
-network/test evidence. The separate [RC30 consumer adaptation](RC30_CONSUMER_RESEARCH.md)
+network/test evidence. The [RC30 default development source](RC30_CONSUMER_RESEARCH.md)
 preserves these defaults and routes without treating historic public-network
 checks as fresh RC30 evidence.
 
-This isolated RC27 consumer research branch adds one read-only backend route.
+The isolated RC27 consumer research branch added one read-only backend route.
 It does **not** turn on Solana legacy address generation, wallet custody,
 transaction history/detail, SPL or Token-2022 balance queries, fee quotes,
 deposit scans, imports, withdrawals, signing, or broadcasts. It is not
@@ -119,5 +119,6 @@ configuration and checks that this route remains disabled. No public
 Solana network has been exercised: the official devnet and testnet
 hostnames failed DNS lookup in the isolated development environment on
 December 23, 2026 UTC. This does not prove Solana itself was unavailable.
-The isolated candidate keeps the exact RC27 artifact and must not be
-used to enable actual finance, public/mainnet payment or custody.
+The historical isolated candidate used the exact RC27 artifact. The default
+RC30 development source preserves the disabled research route; neither is
+authorization to enable actual finance, public/mainnet payment or custody.

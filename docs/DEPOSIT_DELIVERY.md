@@ -6,8 +6,10 @@ visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions
 for commit `5f7dd4b948099fdd711882257c165832767ef0fe`. The Maven ZIP and each
 of its four module JAR/POM pairs are pinned before loading; only the core
 module is linked into the wallet. The optional Bitcoin, TON and Cardano
-modules are verified but not loaded. This [isolated RC30 consumer research](RC30_CONSUMER_RESEARCH.md) is distinct
-from the previously independently tested isolated RC27/RC28 candidates and the existing RC26 master. Solana HD and ATA fixtures verify the SDK
+modules are verified but not loaded. The [independently verified RC30 development consumer](RC30_CONSUMER_RESEARCH.md)
+was promoted to default source at e6b5a95 on December 24, 2026. Historical
+RC27/RC28 candidates remain separate; source promotion is not deployment
+or a stable release. Solana HD and ATA fixtures verify the SDK
 on the wallet classpath only. The [joint nonproduction observation research](JOINT_NATIVE_OBSERVATION_RESEARCH.md)
 combines two separately disabled-by-default, read-only routes for
 [Solana native lamports](SOLANA_NATIVE_OBSERVATION_RESEARCH.md) and

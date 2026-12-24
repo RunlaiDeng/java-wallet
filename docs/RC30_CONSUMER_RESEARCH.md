@@ -1,11 +1,30 @@
-# TokenCore RC30 isolated consumer research
+# TokenCore RC30 developer consumer acceptance
 
-Based on the exact [RC28 joint wallet consumer](https://github.com/RunlaiDeng/java-wallet/commit/5591f2a93076cb8b9357612ece84d18786966242),
+The RC30 adaptation was based on the exact [RC28 joint wallet consumer](https://github.com/RunlaiDeng/java-wallet/commit/5591f2a93076cb8b9357612ece84d18786966242),
 which passed 243 standard and 40 real MySQL tests, but whose upstream
 password-rotation and record-identity defects prohibit deployment. The
-RC26 default branch and all historical RC27/RC28 candidate branches remain
-unchanged. No release, funds, signer deployment, or new enabled chain is
-authorized by this candidate.
+RC26 default branch remained unchanged during isolated research, as did
+all historical RC27/RC28 candidate branches.
+
+On December 24, 2026, the independently verified RC30 source
+[wallet e6b5a95](https://github.com/RunlaiDeng/java-wallet/commit/e6b5a9528478d557cc73e60eda13911f8a5b09a3)
+was fast-forwarded to the default development branch `master`.
+The upstream
+[Core 5f7dd4b](https://github.com/RunlaiDeng/tokencore/commit/5f7dd4b948099fdd711882257c165832767ef0fe)
+was likewise selected for its default development branch. The exact
+unpublished RC30 input below did not change. This is source promotion
+only, not stable 3.0, production acceptance or deployment. Both research
+observation routes and existing custody/withdrawal switches remain off
+by default. No release, funds, signer deployment, or new enabled chain is
+authorized by this source promotion.
+
+The [isolated candidate CI](https://github.com/RunlaiDeng/java-wallet/actions/runs/51485715059)
+passed 248 standard and 40 real MySQL tests, all with zero failures or
+skips; local actual Chromium and packaged-JAR checks also passed.
+The separate [default-branch verification](https://github.com/RunlaiDeng/java-wallet/actions/runs/51487293141)
+independently rebuilt the exact input and passed 248 standard and 40 real
+MySQL tests on the promoted source, with zero failures or skips. Those
+reports were downloaded and checked separately from the isolated run.
 
 ## Exact upstream input
 
@@ -79,5 +98,5 @@ The existing BTC/EOS/EVM and refusal tests, default-disabled Solana and
 Osmosis test-only observation routes and legacy HTTP/DB/browser tests
 are retained. No new public endpoint is contacted. Historical Osmosis
 testnet zero-result evidence belongs to RC27; Solana public connectivity
-remains unverified. This isolated candidate does not authorize any new
+remains unverified. The promoted developer source does not authorize any new
 production balance, deposit, withdrawal, signing, scan, or mainnet operation.

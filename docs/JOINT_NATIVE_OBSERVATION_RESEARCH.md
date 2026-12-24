@@ -1,14 +1,14 @@
 # Joint Solana and Osmosis nonproduction observation research
 
 This document records the original RC27 research baseline and its historical
-network/test evidence. The separate [RC30 consumer adaptation](RC30_CONSUMER_RESEARCH.md)
+network/test evidence. The [RC30 default development source](RC30_CONSUMER_RESEARCH.md)
 preserves these defaults and routes without treating historic public-network
 checks as fresh RC30 evidence.
 
-This isolated integration combines two independently verified research
+The original isolated integration combined two independently verified research
 commits, with the same exact unpublished TokenCore RC27 consumer
-baseline. The two former branches and the default RC26 wallet branch
-are not changed.
+baseline. The two former branches and then-default RC26 wallet branch
+were not changed during that research.
 
 - [Solana native lamports research](https://github.com/RunlaiDeng/java-wallet/commit/c13140fe14f9f9287b904eed71ce1d7b4e1978a7):
   actual authenticated HTTP/H2/SDK loopback fixture and independent
@@ -85,7 +85,7 @@ the other chain. Existing browser/history/recovery tests remain.
 For independent protocol references/configuration see
 [Solana](SOLANA_NATIVE_OBSERVATION_RESEARCH.md) and
 [Osmosis](OSMOSIS_NATIVE_OBSERVATION_RESEARCH.md). Do not infer Solana live
-acceptance from Osmosis live evidence or vice versa. The joint research
-candidate remains isolated from the default RC26 branch and the
-original RC27 consumer, and it is not a stable release, deployment,
+acceptance from Osmosis live evidence or vice versa. The original joint research candidate stayed separate from the then-default
+RC26 branch and the original RC27 consumer. Its default-disabled capabilities
+were later carried into the RC30 developer source, not a stable release, deployment,
 mainnet test, custody provider or implementation of all chains.
