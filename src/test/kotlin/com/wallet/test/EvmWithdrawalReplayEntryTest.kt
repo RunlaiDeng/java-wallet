@@ -75,8 +75,30 @@ class EvmWithdrawalReplayEntryTest {
             assertThat(assertThrows<BizException> { f.withdraw("fresh") }.code).isEqualTo(ErrorCode.INSUFFICIENT_BALANCE.code)
             assertThat(assertThrows<BizException> { f.withdraw("already-paid", operator = 8) }.code)
                 .isEqualTo(ErrorCode.INSUFFICIENT_BALANCE.code)
-            assertThat(f.calls).containsExactly("eth_chainId", "eth_getBalance", "eth_chainId", "eth_getBalance")
-            assertThat(f.intentCount()).isEqualTo(1)
+            // A new durable intent must obtain the lane/nonce first, then
+            // check the fresh pending balance. Both attempts are terminal
+            // pre-sign cancellations, not new submissions or resource holds.
+            assertThat(f.calls).containsExactly(
+                "eth_chainId", "eth_chainId", "eth_getTransactionCount", "eth_getBalance",
+                "eth_chainId", "eth_chainId", "eth_getTransactionCount", "eth_getBalance")
+            f.checkPhasesAndHold(expectedCancelled = 2, expectedRequested = 0)
+            f.checkNoSigner()
+            f.calls.clear()
+            assertThat(f.withdraw("already-paid")).isEqualTo(storedHash)
+            assertThat(f.calls).containsExactly("eth_chainId")
+            f.checkPhasesAndHold(expectedCancelled = 2, expectedRequested = 0)
+            f.checkNoSigner()
+        }
+    }
+
+    @Test
+    fun `missing node nonce refuses new durable intent without releasing or changing the acknowledged one`() {
+        Fixture().use { f ->
+            f.seed(token = false)
+            f.nonceAvailable = false
+            assertThat(assertThrows<BizException> { f.withdraw("fresh") }.code).isEqualTo(ErrorCode.API_NETWORK_BUSY.code)
+            assertThat(f.calls).containsExactly("eth_chainId", "eth_chainId", "eth_getTransactionCount")
+            f.checkPhasesAndHold(expectedCancelled = 0, expectedRequested = 1)
             f.checkNoSigner()
         }
     }
@@ -99,6 +121,7 @@ class EvmWithdrawalReplayEntryTest {
             chainType = ChainType.ETHEREUM; tokenSymbol = "FIXTURE"; tokenAddress = contract; gasLimit = 21_000
         }
         val calls = CopyOnWriteArrayList<String>()
+        @Volatile var nonceAvailable = true
 
         init {
             server.createContext("/") { ex ->
@@ -109,7 +132,17 @@ class EvmWithdrawalReplayEntryTest {
                     response.set("id", request["id"])
                     when (method) {
                         "eth_chainId" -> { calls += method; response.put("result", "0x1") }
-                        "eth_getBalance" -> { calls += method; response.put("result", "0x0") }
+                        "eth_getBalance" -> {
+                            calls += method
+                            check(request["params"][1].asString() == "pending")
+                            response.put("result", "0x0")
+                        }
+                        "eth_getTransactionCount" -> {
+                            calls += method
+                            check(request["params"][0].asString() == source && request["params"][1].asString() == "pending")
+                            if (nonceAvailable) response.put("result", "0x8")
+                            else response.putObject("error").put("code", -32601).put("message", "Unavailable fixture nonce")
+                        }
                         "eth_call" -> when (request["params"][0]["data"].asString().take(10)) {
                             "0x313ce567" -> { calls += "decimals"; response.put("result", "0x" + "12".padStart(64, '0')) }
                             "0x70a08231" -> { calls += "token-balance"; response.put("result", "0x" + "0".repeat(64)) }
@@ -156,7 +189,21 @@ class EvmWithdrawalReplayEntryTest {
                 if (token) symbol = "FIXTURE"
             }, operator, key)
 
-        fun intentCount(): Int = requireNotNull(db.jdbc.queryForObject("SELECT COUNT(*) FROM wallet_outbound_intent", Int::class.java))
+        fun checkPhasesAndHold(expectedCancelled: Int, expectedRequested: Int) {
+            fun count(phase: String) = requireNotNull(db.jdbc.queryForObject(
+                "SELECT COUNT(*) FROM wallet_outbound_intent WHERE phase=?", Int::class.java, phase))
+            assertThat(count("SUBMITTED")).isEqualTo(1)
+            assertThat(count("CANCELLED_PRE_SIGN")).isEqualTo(expectedCancelled)
+            assertThat(count("REQUESTED")).isEqualTo(expectedRequested)
+            assertThat(db.jdbc.queryForObject("SELECT COUNT(*) FROM wallet_outbound_intent", Int::class.java))
+                .isEqualTo(1 + expectedCancelled + expectedRequested)
+            assertThat(db.jdbc.queryForObject("SELECT COUNT(*) FROM wallet_outbound_reservation",Int::class.java)).isEqualTo(1)
+            assertThat(db.jdbc.queryForObject("SELECT coordinate FROM wallet_outbound_reservation",ByteArray::class.java)!!.decodeToString())
+                .isEqualTo("$source:7")
+            assertThat(db.jdbc.queryForObject("SELECT active_intent_id FROM wallet_outbound_evm_lane",String::class.java)).isNull()
+            assertThat(db.jdbc.queryForObject("SELECT floor_nonce FROM wallet_outbound_evm_lane",ByteArray::class.java)!!.decodeToString())
+                .isEqualTo("8")
+        }
         fun checkNoSigner() = verifyNoInteractions(unsignedOnly)
         override fun close() { server.stop(0); db.close() }
     }
