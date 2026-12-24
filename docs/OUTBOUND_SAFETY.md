@@ -215,21 +215,29 @@ ABI word. This is an amount boundary only, not a change to the legacy
 private-key export/signing interface, transaction intent validation,
 broadcast receipts, or crash-safe coordination.
 
-## Legacy BCH/BSV withdrawal fee and change
+## BCH/BSV legacy outbound routes blocked
 
-Native BCH and BSV withdrawals require amounts exactly representable in the
-smallest unit and a positive fee rate. Fees are estimated from the selected
-inputs and actual output count. Ordinary change goes back to the authorized
-source address rather than into the implicit transaction fee. An exact match
-needs no change output; positive change below the wallet's 546-unit minimum
-triggers further input selection or an explicit refusal, never an implicit fee
-increase. The unsigned transaction draft must exist before the legacy signer
-is asked for material.
+The earlier native BCH/BSV withdrawal and collection implementations
+exported signing material to a blockchain-node RPC. They have been
+removed or replaced with an unconditional refusal before wallet lookup,
+key export, RPC or transaction/queue mutation. This also applies when a
+global withdrawal switch and stored per-chain policy allow an operation;
+the existing scheduler did not execute the legacy collection methods.
+The configured node client now permits only the public scan/fee/UTXO and
+watch-only import operations used by these chains. Signing, key import,
+broadcast and unknown/batch operations reject before parameter
+serialization. The fixed refusal does not include request parameters,
+credentials or provider exception contents. No actual key disclosure is
+established by the source finding.
 
-This only corrects native amount and change construction. It does not add
-CashTokens, a new signing backend, UTXO reservation, canonical confirmation,
-or InnoDB-backed broadcast recovery for BCH/BSV. Do not use a returned
-transaction ID as payment finality.
+The prior fee/change planner remains covered as an offline arithmetic
+component. It no longer authorizes or constructs a payable legacy node
+transaction. The checksum-pinned core's separate typed BCH payment
+primitive is not integrated here; there is no enabled BCH or BSV
+withdrawal or collection replacement. Address creation, native scan
+implementation (not scheduled), public watch-only import and stored
+history remain. Do not infer settlement or release readiness from this
+safety fix. See [BCH migration gates](BCH_3_0_MIGRATION.md).
 
 ## Optional durable TRON submissions (disabled by default)
 

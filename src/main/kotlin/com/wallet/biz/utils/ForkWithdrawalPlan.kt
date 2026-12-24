@@ -5,7 +5,7 @@ import com.wallet.biz.domain.exception.BizException
 import java.math.BigDecimal
 import org.consenlabs.tokencore.wallet.transaction.BitcoinTransaction
 
-/** Plans legacy BCH/BSV native withdrawals without silently handing change to fees. */
+/** Historical BCH/BSV fee/change arithmetic and exact input parsing; no enabled outbound route. */
 internal object ForkWithdrawalPlan {
     const val SCALE = 8
     // Wallet-side minimum for a legacy P2PKH change output, not a chain-wide guarantee.

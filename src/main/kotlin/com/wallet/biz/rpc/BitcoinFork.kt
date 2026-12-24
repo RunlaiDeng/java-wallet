@@ -3,8 +3,6 @@ package com.wallet.biz.rpc
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import tools.jackson.databind.json.JsonMapper
 import wf.bitcoin.javabitcoindrpcclient.BitcoinJSONRPCClient
-import wf.bitcoin.javabitcoindrpcclient.BitcoindRpcClient.TxInput
-import wf.bitcoin.javabitcoindrpcclient.GenericRpcException
 import java.math.BigDecimal
 import java.util.*
 
@@ -15,62 +13,9 @@ class BitcoinFork {
 
     class LtcRpc(url: String) : BitcoinJSONRPCClient(url)
 
-    class BchRpc(url: String) : BitcoinJSONRPCClient(url) {
+    class BchRpc(url: String) : LegacyForkPublicRpc(url, true)
 
-        @Throws(GenericRpcException::class)
-        override fun signRawTransaction(
-            hex: String?,
-            inputs: List<TxInput?>?,
-            privateKeys: List<String?>?
-        ): String {
-            return signRawTransaction(hex, privateKeys)
-        }
-
-        fun signRawTransaction(
-            hex: String?,
-            privateKeys: List<String?>?
-        ): String {
-
-            val result = query(
-                "signrawtransactionwithkey",
-                hex,
-                privateKeys
-            ) as Map<String, *> //if sigHashType is null it will return the default "ALL"
-            return if ((result["complete"] as Boolean?)!!) result["hex"] as String else throw GenericRpcException(
-                "Incomplete"
-            )
-        }
-
-    }
-
-    class BsvRpc(url: String) : BitcoinJSONRPCClient(url){
-
-        @Throws(GenericRpcException::class)
-        override fun signRawTransaction(
-            hex: String?,
-            inputs: List<TxInput?>?,
-            privateKeys: List<String?>?
-        ): String {
-            return signRawTransaction(hex, privateKeys)
-        }
-
-        fun signRawTransaction(
-            hex: String?,
-            privateKeys: List<String?>?
-        ): String {
-
-            val result = query(
-                "signrawtransaction",
-                hex,
-                null,
-                privateKeys
-            ) as Map<String, *> //if sigHashType is null it will return the default "ALL"
-            return if ((result["complete"] as Boolean?)!!) result["hex"] as String else throw GenericRpcException(
-                "Incomplete"
-            )
-        }
-
-    }
+    class BsvRpc(url: String) : LegacyForkPublicRpc(url, false)
 
     class DashRpc(url: String) : BitcoinJSONRPCClient(url)
 

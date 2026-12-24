@@ -19,6 +19,7 @@ import com.wallet.biz.outbound.EvmSpendAuthority
 import com.wallet.biz.outbound.TronDurableGateway
 import com.wallet.biz.outbound.TronSubmissionJournal
 import com.wallet.biz.outbound.WithdrawalPolicyGuard
+import com.wallet.biz.outbound.LegacyForkOutboundSafety
 import com.wallet.biz.request.HsmRequest
 import com.wallet.biz.rpc.Erc20ObservedTransfer
 import com.wallet.biz.rpc.EvmExecutionStatus
@@ -39,10 +40,7 @@ import tools.jackson.databind.json.JsonMapper
 import com.github.kiulian.converter.AddressConverter
 import com.wallet.biz.cache.CacheService
 import com.wallet.biz.log.impl.LogService
-import org.bitcoinj.core.ECKey
-import org.consenlabs.tokencore.foundation.utils.NumericUtil
 import org.consenlabs.tokencore.wallet.model.ChainType
-import org.consenlabs.tokencore.wallet.network.BitcoinCashMainNetParams
 import org.consenlabs.tokencore.wallet.transaction.BitcoinTransaction
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.data.domain.Page
@@ -55,7 +53,6 @@ import org.web3j.abi.datatypes.Bool
 import org.web3j.abi.datatypes.Function
 import org.web3j.abi.datatypes.generated.Uint256
 import wf.bitcoin.javabitcoindrpcclient.BitcoinJSONRPCClient
-import wf.bitcoin.javabitcoindrpcclient.BitcoindRpcClient
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.util.*
@@ -344,6 +341,9 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         if (!walletProperties.operations.withdrawEnabled) {
             throw BizException(ErrorCode.ERROR_PARAM.code, "Withdrawals are disabled")
         }
+        // Unlike a missing or permissive per-chain policy, this is a hard
+        // implementation boundary before any address lookup, signing or node access.
+        LegacyForkOutboundSafety.requireAllowed(sendPo.chain)
         if (sendPo.amount == null || sendPo.amount!!.signum() <= 0) {
             throw BizException(ErrorCode.ERROR_PARAM.code, "Amount must be positive")
         }
@@ -382,14 +382,6 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                 }
                 ChainType.DASH -> {
                     cacheService.getAdminAddress(AddressAdminKey.DASH_SEND).firstOrNull()
-                        ?: throw BizException(ErrorCode.SEND_ADDRESS_NOT_FOUND)
-                }
-                ChainType.BITCOINCASH -> {
-                    cacheService.getAdminAddress(AddressAdminKey.BCH_SEND).firstOrNull()
-                        ?: throw BizException(ErrorCode.SEND_ADDRESS_NOT_FOUND)
-                }
-                ChainType.BITCOINSV -> {
-                    cacheService.getAdminAddress(AddressAdminKey.BSV_SEND).firstOrNull()
                         ?: throw BizException(ErrorCode.SEND_ADDRESS_NOT_FOUND)
                 }
                 ChainType.LITECOIN -> {
@@ -444,67 +436,11 @@ open class WalletXServiceImpl : WalletXService, LogService() {
             ChainType.LITECOIN -> {
                 sendBTCOrFork(sendPo, ChainType.LITECOIN, rpcClient.ltcRpc())
             }
-            ChainType.BITCOINCASH -> {
-                sendBCHOrFork(sendPo, ChainType.BITCOINCASH, rpcClient.bchRpc())
-            }
-            ChainType.BITCOINSV -> {
-                sendBCHOrFork(sendPo, ChainType.BITCOINSV, rpcClient.bsvRpc())
-            }
             ChainType.DOGECOIN -> {
                 sendBTCOrFork(sendPo, ChainType.DOGECOIN, rpcClient.dogeRpc())
             }
             else -> throw BizException(ErrorCode.NO_THIS_CHAIN_TYPE)
         }
-    }
-
-    private fun sendBCHOrFork(
-        sendPo: SendPo,
-        chainType: String,
-        rpc: BitcoinJSONRPCClient
-    ): String {
-        log("开始${chainType}转币 转出地址:${sendPo.from} 转入地址:${sendPo.to} 数量:${sendPo.amount}")
-        log("获得${chainType} RPC")
-        val sendAddr = requireNotNull(sendPo.from)
-        val recipient = requireNotNull(sendPo.to)
-        val amount = ForkWithdrawalPlan.amount(sendPo.amount)
-        val satPerByte = sendPo.gas?.toLong() ?: rpcClient.getSatPerByte(chainType)
-        val utxos = getUtxos(chainType, sendAddr)
-        if (utxos.isEmpty()) throw BizException(ErrorCode.UTXO_NOT_FOUND)
-        val sameAddress = recipient == sendAddr
-        val plan = ForkWithdrawalPlan.select(utxos, amount, satPerByte, sameAddress)
-        val outputs = buildList {
-            val payment = if (sameAddress) Math.addExact(amount, plan.change) else amount
-            add(BitcoindRpcClient.BasicTxOutput(recipient, BigDecimal.valueOf(payment, ForkWithdrawalPlan.SCALE)))
-            if (!sameAddress && plan.change > 0L) {
-                add(BitcoindRpcClient.BasicTxOutput(sendAddr, BigDecimal.valueOf(plan.change, ForkWithdrawalPlan.SCALE)))
-            }
-        }
-        val txid = try {
-            val inputs = plan.inputs.map {
-                BitcoindRpcClient.BasicTxInput(it.txHash, it.vout, it.address)
-            }
-            val unsignedTx = rpc.createRawTransaction(inputs, outputs)
-            val privateKey = hsmRequest.exportWallet(sendPo.fromWalletCode!!, KeyType.PRIVATE)
-            val eckey = ECKey.fromPrivate(NumericUtil.hexToBigInteger(privateKey))
-            val wifiKey = eckey.getPrivateKeyAsWiF(BitcoinCashMainNetParams.get())
-            val signedTx = rpc.signRawTransaction(unsignedTx, null, listOf(wifiKey))
-            log("${chainType} 推送已签名交易到节点; configured fee=${plan.fee}")
-            rpc.sendRawTransaction(signedTx)
-        } catch (e: Exception) {
-            log("${chainType}转币失败，失败原因:${e.message}")
-            throw e
-        }
-        saveWithReocord(
-            sendPo.amount!!,
-            txid,
-            sendPo.to!!,
-            sendAddr,
-            WithType.SEND,
-            chainType,
-            ""
-        )
-        log("${chainType}转币成功 保存转币记录到数据库")
-        return txid
     }
 
     private fun sendTRX(sendPo: SendPo, authority: TronSubmissionJournal.Authority?): String {

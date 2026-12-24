@@ -30,6 +30,30 @@ curl --noproxy '*' -fsS -X POST "${authenticated[@]}" "$send&amount=1&data=0x12"
 SELECT operator FROM wallet_admin_audit_log WHERE action='UPDATE_WITHDRAW_CONFIG' ORDER BY id DESC LIMIT 1;
 SQL
 echo 'MySQL withdrawal policy: baseline off, unauthorized write blocked, daily limit fail-closed, exact native cap, and authenticated audit actor.'
+# A permissive global and per-chain policy must never reactivate the removed fork paths.
+fork_rows() {
+  "${compose[@]}" exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" --batch --skip-column-names' <<'SQL'
+SELECT COUNT(*) FROM withdraw WHERE chain_type IN ('BITCOINCASH','BITCOINSV');
+SELECT COUNT(*) FROM wait_collect WHERE chain_type IN ('BITCOINCASH','BITCOINSV');
+SQL
+}
+before_fork_rows=$(fork_rows)
+for fork in BITCOINCASH BITCOINSV; do
+  fork_send="$base/wallet/v1/send?chain=$fork&amount=1&to=synthetic-fork-destination"
+  curl --noproxy '*' -fsS -X POST "${authenticated[@]}" "$fork_send&from=synthetic-fork-source" |
+    jq -e '.code == 521 and (.msg | contains("BCH/BSV") and contains("disabled"))'
+  curl --noproxy '*' -fsS -X PUT "${admin[@]}" "$base/admin/config/chains?chain=$fork&enabled=true&depositScanEnabled=false&withdrawEnabled=true&confirmations=6&startBlock=0&currentBlock=0&scanBatchSize=25&scanIntervalMs=2500" |
+    jq -e '.code == 200'
+  curl --noproxy '*' -fsS -X PUT "${admin[@]}" "$base/admin/config/withdraw?chain=$fork&withdrawEnabled=true&manualReviewEnabled=false&maxAutoWithdrawAmount=0&dailyWithdrawLimit=0" |
+    jq -e '.code == 200'
+  for sender in "" "&from=synthetic-fork-source"; do
+    curl --noproxy '*' -fsS -X POST "${authenticated[@]}" "$fork_send$sender" |
+      jq -e '.code == 521 and (.msg | contains("BCH/BSV") and contains("disabled")) and .data==""'
+  done
+done
+test "$(fork_rows)" = "$before_fork_rows"
+echo 'MySQL fork safety: both BCH/BSV hard-blocked before outbound even with permissive persisted policies and global switch; withdrawal and collection rows unchanged.'
+
 
 # Explicitly enabled mode cannot start without the optional InnoDB schema.
 WALLET_POLICY_SMOKE_WITHDRAW_ENABLED=true WALLET_POLICY_SMOKE_ADMIN_IDS=19 WALLET_POLICY_SMOKE_DURABLE_EVM=true \

@@ -59,6 +59,24 @@ class WithdrawalPolicyHttpTest {
     }
 
     @Test
+    fun `both unsafe fork withdrawals are blocked even when global and persisted policies allow them`() {
+        val initial=jdbc.queryForObject("SELECT COUNT(*) FROM withdraw",Long::class.java)
+        for(chain in listOf("BITCOINCASH","BITCOINSV")) {
+            // No policy must not be an implicit opt-in.
+            assertBlocked(send(chain))
+            jdbc.update("INSERT INTO wallet_chain_config (chain, enabled, withdraw_enabled) VALUES (?, ?, ?)",chain,true,true)
+            configure(chain=chain)
+            assertBlocked(send(chain))
+            assertBlocked(send(chain,token="FIXTURE"))
+            assertBlocked(call("POST","/wallet/v1/send?chain=$chain&amount=1&to=fixture-destination"))
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM withdraw",Long::class.java)).isEqualTo(initial)
+        // Other existing native routes still reach the safe no-wallet rejection.
+        for(chain in listOf("BITCOIN","LITECOIN","DASH","DOGECOIN"))
+            assertThat(send(chain)).isEqualTo(ErrorCode.SEND_ADDRESS_NOT_FOUND.code)
+    }
+
+    @Test
     fun `explicit disabled withdrawal policy hard blocks before wallet selection`() {
         configure(enabled = false)
         assertBlocked(send("ETHEREUM"))

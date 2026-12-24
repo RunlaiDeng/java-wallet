@@ -443,11 +443,13 @@ or actual transfer is accessed by this inventory. It is not a network
 health endpoint.
 
 For BITCOINCASH, `bchNativePaymentAdapter` explicitly reports
-`LEGACY_NODE_SIGNING_TYPED_ADAPTER_NOT_INTEGRATED`; the declared legacy
-withdrawal route is not the native typed Core 3.0 component. Other chains
-return `NOT_APPLICABLE`. See the [BCH migration checklist](BCH_3_0_MIGRATION.md).
-Changing the verified Core package does not change any runtime route,
-capability declaration or enablement switch.
+`LEGACY_NODE_SIGNING_DISABLED_TYPED_ADAPTER_NOT_INTEGRATED`; the old
+withdrawal and collection route is hard blocked rather than treated as
+a typed Core 3.0 component. Both BCH and BSV have
+`legacyForkOutboundSafety=LEGACY_NODE_SIGNING_BLOCKED` and
+`nativeWithdrawalRoute=false`, independent of enabled policy switches.
+Other capability and public scan/address import behavior remains.
+See the [BCH migration checklist](BCH_3_0_MIGRATION.md).
 
 Existing `GET /block_chain/v1/get_support_token` retains its independent
 `chain` and `symbol` lists. Both dimensions now come from one read of the

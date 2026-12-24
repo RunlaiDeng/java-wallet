@@ -2,6 +2,7 @@ package com.wallet.biz.token
 
 import com.wallet.biz.config.WalletAddressPolicy
 import com.wallet.biz.config.WalletProperties
+import com.wallet.biz.outbound.LegacyForkOutboundSafety
 import com.wallet.biz.observation.OsmosisNativeObservation
 import com.wallet.biz.observation.SolanaNativeObservation
 import org.consenlabs.tokencore.wallet.model.ChainType
@@ -35,11 +36,13 @@ class WalletRouteInventory(
                 // This dedicated nonproduction route does not change the legacy balance API.
                 solanaNativeBalanceObservation = if (chain == ChainType.SOLANA) solanaObservation.capability()
                     else SolanaNativeObservation.Capability.NOT_APPLICABLE,
-                nativeWithdrawalRoute = chain in nativeWithdrawalRoutes,
+                nativeWithdrawalRoute = chain in nativeWithdrawalRoutes && !LegacyForkOutboundSafety.isBlocked(chain),
+                legacyForkOutboundSafety = if (LegacyForkOutboundSafety.isBlocked(chain))
+                    LegacyForkOutboundStatus.LEGACY_NODE_SIGNING_BLOCKED else LegacyForkOutboundStatus.NOT_APPLICABLE,
                 // This is an inventory of the backend implementation, not an
                 // SDK feature flag. A future SDK pin alone cannot enable it.
                 bchNativePaymentAdapter = if (chain == ChainType.BITCOINCASH)
-                    BchNativePaymentAdapter.LEGACY_NODE_SIGNING_TYPED_ADAPTER_NOT_INTEGRATED
+                    BchNativePaymentAdapter.LEGACY_NODE_SIGNING_DISABLED_TYPED_ADAPTER_NOT_INTEGRATED
                 else BchNativePaymentAdapter.NOT_APPLICABLE,
                 tokenWithdrawalRoute = when (chain) {
                     ChainType.BITCOIN -> TokenWithdrawalRoute.OMNI_ROUTE_DECLARED
@@ -91,6 +94,7 @@ class WalletRouteInventory(
         val osmosisNativeBalanceObservation: OsmosisNativeObservation.Capability,
         val solanaNativeBalanceObservation: SolanaNativeObservation.Capability,
         val nativeWithdrawalRoute: Boolean,
+        val legacyForkOutboundSafety: LegacyForkOutboundStatus,
         val bchNativePaymentAdapter: BchNativePaymentAdapter,
         val tokenWithdrawalRoute: TokenWithdrawalRoute,
         val nativeDepositScan: NativeDepositScan,
@@ -99,7 +103,8 @@ class WalletRouteInventory(
         val descriptorImportSelected: Boolean
     )
 
-    enum class BchNativePaymentAdapter { LEGACY_NODE_SIGNING_TYPED_ADAPTER_NOT_INTEGRATED, NOT_APPLICABLE }
+    enum class LegacyForkOutboundStatus { LEGACY_NODE_SIGNING_BLOCKED, NOT_APPLICABLE }
+    enum class BchNativePaymentAdapter { LEGACY_NODE_SIGNING_DISABLED_TYPED_ADAPTER_NOT_INTEGRATED, NOT_APPLICABLE }
     enum class NativeDepositScan { SCHEDULER_STAGE_DECLARED, IMPLEMENTED_NOT_SCHEDULED, NONE }
     enum class TokenDepositScan { OMNI_STAGE_DECLARED, ERC20_STAGE_DECLARED, TRC20_STAGE_DECLARED, NONE }
     enum class TokenWithdrawalRoute { OMNI_ROUTE_DECLARED, ERC20_ROUTE_DECLARED, TRC20_ROUTE_DECLARED, NONE }

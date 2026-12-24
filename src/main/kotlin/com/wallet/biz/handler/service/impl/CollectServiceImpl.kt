@@ -9,6 +9,7 @@ import com.wallet.biz.domain.dict.KeyType
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.handler.service.CollectService
 import com.wallet.biz.outbound.EvmOutboundGateway
+import com.wallet.biz.outbound.LegacyForkOutboundSafety
 import com.wallet.biz.outbound.EvmSpendAuthority
 import com.wallet.biz.outbound.TronDurableGateway
 import com.wallet.biz.outbound.TronSubmissionJournal
@@ -27,15 +28,11 @@ import com.wallet.biz.xservice.WalletXService
 import com.wallet.entity.domain.Address
 import com.wallet.entity.domain.Token
 import com.wallet.entity.domain.WaitCollect
-import org.bitcoinj.core.ECKey
-import org.consenlabs.tokencore.foundation.utils.NumericUtil
 import org.consenlabs.tokencore.wallet.model.ChainType
-import org.consenlabs.tokencore.wallet.network.BitcoinCashMainNetParams
 import org.springframework.beans.factory.annotation.Autowired
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import wf.bitcoin.javabitcoindrpcclient.BitcoinJSONRPCClient
-import wf.bitcoin.javabitcoindrpcclient.BitcoindRpcClient
 import java.math.BigDecimal
 import java.math.BigInteger
 
@@ -141,6 +138,7 @@ class CollectServiceImpl : CollectService{
     }
 
     override fun collectBTCOrFork(rpc: BitcoinJSONRPCClient, chainType: String) {
+        LegacyForkOutboundSafety.requireAllowed(chainType)
         
         
         val walletWaitCollect = WaitCollect()
@@ -418,83 +416,8 @@ class CollectServiceImpl : CollectService{
         
     }
 
-    override fun collectBCHOrFork(rpc: BitcoinJSONRPCClient, chainType: String) {
-        
-        
-        val walletWaitCollect = WaitCollect()
-        walletWaitCollect.chainType = chainType
-        walletWaitCollect.tokenSymbol = TokenSymbolKey.MUST_NULL
-        
-        val list = waitCollectService.getByBean(walletWaitCollect)
-        list.forEach loop@{
-            
-            
-            val utxos = walletXservice.getUtxos(chainType, it.address)
-            var amount = 0L
-            utxos.forEach { utxo ->
-                amount += utxo.amount
-            }
-            
-            val token = cacheService.getWalletToken(chainType, chainType)
-            var minCollect = token.minCollect
-            
-            val sat = rpcClient.getSatPerByte()
-            
-            val fee = omniUtils.calculateFee(utxos.size, 2, sat)
-            
-            if (minCollect <= BigDecimal.ZERO) {
-                minCollect = fee.toBigDecimal().divide(BigDecimal.TEN.pow(8))
-            }
-            if (amount < minCollect.multiply(BigDecimal.TEN.pow(8)).toLong()) {
-
-                waitCollectService.clearByBean(it)
-                return@loop
-            }
-
-            val waitCollectAddr =
-                cacheService.getAdminAddress(AddressAdminKey.getCollect(chainType)).random().address
-            
-            val walletAddress = Address()
-            walletAddress.address = it.address
-            walletAddress.chainType = chainType
-            val walletId = addressService.findByBean(walletAddress).first().walletCode
-            
-            val realAmount = (amount - fee).toBigDecimal().divide(BigDecimal.TEN.pow(8))
-            
-
-            val privateKey = hsmRequest.exportWallet(walletId, KeyType.PRIVATE)
-
-            val txHash = try {
-
-                val inputs = utxos.map {
-                    BitcoindRpcClient.BasicTxInput(it.txHash, it.vout, it.address)
-                }
-                val outputs = listOf(BitcoindRpcClient.BasicTxOutput(waitCollectAddr, realAmount))
-                val unsignedTx = rpc.createRawTransaction(inputs, outputs)
-                val eckey = ECKey.fromPrivate(NumericUtil.hexToBigInteger(privateKey))
-                val wifiKey = eckey.getPrivateKeyAsWiF(BitcoinCashMainNetParams.get())
-                val signedTx = rpc.signRawTransaction(unsignedTx, null, listOf(wifiKey))
-                rpc.sendRawTransaction(signedTx)
-            } catch (e: Exception) {
-                
-                return@loop
-            }
-            
-            waitCollectService.clearByBean(it)
-            
-            walletXservice.saveWithReocord(
-                realAmount,
-                txHash,
-                waitCollectAddr,
-                it.address,
-                WithType.COLLECT,
-                chainType,
-                ""
-            )
-            
-        }
-        
-    }
+    override fun collectBCHOrFork(rpc: BitcoinJSONRPCClient, chainType: String): Unit =
+        LegacyForkOutboundSafety.reject()
 
     override fun scanAllCoin() {
         val list = addressService.findAll()

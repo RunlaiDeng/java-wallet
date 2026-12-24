@@ -53,11 +53,16 @@ curl --noproxy '*' -fsS "${other[@]}" "$inventory" | jq -e '
   (.data.chains | map(select(.chain == "ETHEREUM")) | .[0] |
       .catalogSymbols == ["COMMON","ETHX"] and .nativeDepositScan == "SCHEDULER_STAGE_DECLARED") and
   (.data.chains | map(select(.chain == "BITCOINCASH")) | .[0] |
-      .nativeWithdrawalRoute == true and .nativeDepositScan == "IMPLEMENTED_NOT_SCHEDULED" and
+      .addressCreationRoute == true and .nativeWithdrawalRoute == false and .nativeDepositScan == "IMPLEMENTED_NOT_SCHEDULED" and
       .watchOnlyImport == "LEGACY_RPC" and .tokenWithdrawalRoute == "NONE" and
-      .bchNativePaymentAdapter == "LEGACY_NODE_SIGNING_TYPED_ADAPTER_NOT_INTEGRATED") and
+      .legacyForkOutboundSafety == "LEGACY_NODE_SIGNING_BLOCKED" and
+      .bchNativePaymentAdapter == "LEGACY_NODE_SIGNING_DISABLED_TYPED_ADAPTER_NOT_INTEGRATED") and
   (.data.chains | map(select(.chain == "BITCOINSV")) | .[0] |
+      .addressCreationRoute == true and .nativeWithdrawalRoute == false and .nativeDepositScan == "IMPLEMENTED_NOT_SCHEDULED" and
+      .watchOnlyImport == "LEGACY_RPC" and .legacyForkOutboundSafety == "LEGACY_NODE_SIGNING_BLOCKED" and
       .bchNativePaymentAdapter == "NOT_APPLICABLE") and
+  (.data.chains | map(select(.chain == "BITCOIN" or .chain == "LITECOIN" or .chain == "DASH" or .chain == "DOGECOIN")) |
+      length == 4 and all(.nativeWithdrawalRoute == true and .legacyForkOutboundSafety == "NOT_APPLICABLE")) and
   (.data.chains | map(select(.chain == "SOLANA")) | .[0] |
       .catalogSymbols == ["SOLX"] and .addressCreationRoute == false and .nativeWithdrawalRoute == false and
       .chainBalanceRoute == false and .chainTransactionHashRoute == false and .nativeDepositScan == "NONE" and

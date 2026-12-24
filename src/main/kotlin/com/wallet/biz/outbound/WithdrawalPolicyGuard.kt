@@ -18,6 +18,7 @@ class WithdrawalPolicyGuard(
         chain: String?, symbol: String?, amount: BigDecimal, callData: String?, durableEvm: Boolean = false
     ): BigDecimal? {
         val network = requireKnownChain(chain)
+        LegacyForkOutboundSafety.requireAllowed(network)
         chains.findByChain(network)?.let { chainPolicy ->
             if (chainPolicy.enabled != true || chainPolicy.withdrawEnabled != true) {
                 throw blocked("Withdrawals are disabled for this chain")

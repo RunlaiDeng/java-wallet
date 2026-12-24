@@ -124,7 +124,7 @@ class WebApiApplicationTest {
     }
 
     @Test
-    fun `BCH declares the legacy node route without implying typed BCH or token integration`() {
+    fun `BCH and BSV explicitly block legacy outbound while retaining public address capability`() {
         authenticateFixture()
         jdbc.update("INSERT INTO token (chain_type,token_symbol) VALUES ('BITCOINCASH','BCH_CATALOG_FIXTURE')")
         val inventory = data(get(CAPABILITIES, TOKEN))
@@ -132,13 +132,24 @@ class WebApiApplicationTest {
         assertThat(inventory["withdrawalGlobalSwitchOn"].asBoolean()).isFalse()
         val bch = chain(inventory, "BITCOINCASH")
         assertThat(bch["addressCreationRoute"].asBoolean()).isTrue()
-        assertThat(bch["nativeWithdrawalRoute"].asBoolean()).isTrue()
+        assertThat(bch["nativeWithdrawalRoute"].asBoolean()).isFalse()
+        assertThat(bch["legacyForkOutboundSafety"].asString()).isEqualTo("LEGACY_NODE_SIGNING_BLOCKED")
         assertThat(bch["nativeDepositScan"].asString()).isEqualTo("IMPLEMENTED_NOT_SCHEDULED")
         assertThat(bch["watchOnlyImport"].asString()).isEqualTo("LEGACY_RPC")
         assertThat(bch["tokenWithdrawalRoute"].asString()).isEqualTo("NONE")
         assertThat(bch["catalogSymbols"].toList().map { it.asString() }).containsExactly("BCH_CATALOG_FIXTURE")
         assertThat(bch.path("bchNativePaymentAdapter").asString())
-            .isEqualTo("LEGACY_NODE_SIGNING_TYPED_ADAPTER_NOT_INTEGRATED")
+            .isEqualTo("LEGACY_NODE_SIGNING_DISABLED_TYPED_ADAPTER_NOT_INTEGRATED")
+        val bsv = chain(inventory, "BITCOINSV")
+        assertThat(bsv["addressCreationRoute"].asBoolean()).isTrue()
+        assertThat(bsv["nativeWithdrawalRoute"].asBoolean()).isFalse()
+        assertThat(bsv["nativeDepositScan"].asString()).isEqualTo("IMPLEMENTED_NOT_SCHEDULED")
+        assertThat(bsv["watchOnlyImport"].asString()).isEqualTo("LEGACY_RPC")
+        assertThat(bsv["legacyForkOutboundSafety"].asString()).isEqualTo("LEGACY_NODE_SIGNING_BLOCKED")
+        for (other in listOf("BITCOIN", "LITECOIN", "DASH", "DOGECOIN")) {
+            assertThat(chain(inventory, other)["nativeWithdrawalRoute"].asBoolean()).isTrue()
+            assertThat(chain(inventory, other)["legacyForkOutboundSafety"].asString()).isEqualTo("NOT_APPLICABLE")
+        }
         for (other in listOf("BITCOIN", "BITCOINSV", "SOLANA")) {
             assertThat(chain(inventory, other).path("bchNativePaymentAdapter").asString()).isEqualTo("NOT_APPLICABLE")
         }
@@ -186,7 +197,11 @@ class WebApiApplicationTest {
             assertThat(chain(inventory, "BITCOIN")["descriptorImportSelected"].asBoolean()).isTrue()
             assertThat(chain(inventory, "LITECOIN")["descriptorImportSelected"].asBoolean()).isFalse()
             assertThat(chain(inventory, "BITCOINCASH")["bchNativePaymentAdapter"].asString())
-                .isEqualTo("LEGACY_NODE_SIGNING_TYPED_ADAPTER_NOT_INTEGRATED")
+                .isEqualTo("LEGACY_NODE_SIGNING_DISABLED_TYPED_ADAPTER_NOT_INTEGRATED")
+            for (fork in listOf("BITCOINCASH", "BITCOINSV")) {
+                assertThat(chain(inventory, fork)["nativeWithdrawalRoute"].asBoolean()).isFalse()
+                assertThat(chain(inventory, fork)["legacyForkOutboundSafety"].asString()).isEqualTo("LEGACY_NODE_SIGNING_BLOCKED")
+            }
             assertThat(response.body()).doesNotContain("localhost:1", "fixture-only")
         } finally {
             walletProperties.bitcoin.descriptorRpcUrl = previousUrl
