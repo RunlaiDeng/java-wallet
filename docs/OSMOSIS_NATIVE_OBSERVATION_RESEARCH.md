@@ -1,5 +1,10 @@
 # Osmosis native balance observation (isolated testnet research)
 
+This document records the original RC27 research baseline and its historical
+network/test evidence. The separate [RC28 consumer adaptation](RC28_CONSUMER_RESEARCH.md)
+preserves these defaults and routes without treating historic public-network
+checks as fresh RC28 evidence.
+
 This separate RC27 consumer research candidate implements **one** read-only
 backend operation for Osmosis testnet `osmo-test-5`. It does not enable
 generic Cosmos, Cosmos Hub, Osmosis mainnet, CW20/CosmWasm or IBC balances,

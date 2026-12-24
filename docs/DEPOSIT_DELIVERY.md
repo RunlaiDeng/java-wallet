@@ -2,12 +2,12 @@
 
 This branch is **3.0.0-dev**, not a release. Candidate CI rebuilds Tokencore from
 pinned source and checks that the resulting bytes exactly match the publicly
-visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51444247718)
-for commit `3188d29b8d3eeaa7f93685699a22ba66eedff1e3`. The Maven ZIP and each
+visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51475932704)
+for commit `06c7c1dac79ebba4e6744df30044bf32e8bddef1`. The Maven ZIP and each
 of its four module JAR/POM pairs are pinned before loading; only the core
 module is linked into the wallet. The optional Bitcoin, TON and Cardano
-modules are verified but not loaded. This RC27 consumer branch is distinct
-from the existing RC26 master until independently accepted. Solana HD and ATA fixtures verify the SDK
+modules are verified but not loaded. This [isolated RC28 consumer research](RC28_CONSUMER_RESEARCH.md) is distinct
+from the previously accepted isolated RC27 candidate and the existing RC26 master. Solana HD and ATA fixtures verify the SDK
 on the wallet classpath only. The [joint nonproduction observation research](JOINT_NATIVE_OBSERVATION_RESEARCH.md)
 combines two separately disabled-by-default, read-only routes for
 [Solana native lamports](SOLANA_NATIVE_OBSERVATION_RESEARCH.md) and
@@ -25,13 +25,13 @@ For the normal local path, run
 pinned public source and verifies the exact bytes. Then run
 `./gradlew clean check bootJar` or start Compose.
 
-Alternatively, download the exact [CI artifact](https://github.com/RunlaiDeng/tokencore/actions/runs/51444247718/artifacts/17709307177)
+Alternatively, download the exact [CI artifact](https://github.com/RunlaiDeng/tokencore/actions/runs/51475932704/artifacts/17723506228)
 and extract its
-`tokencore-3.0.0-rc.27-maven.zip` locally, and verify SHA-256
-`522a8ed5258f8121225895bf4e9541e20a4710033158d5b9c43348185fb7b4d2`. Then:
+`tokencore-3.0.0-rc.28-maven.zip` locally, and verify SHA-256
+`7ed8db407cd238f7077bee0dc49a3be2e7d7397adb6ddb4c605b83909fe17cbe`. Then:
 
 ```sh
-./gradlew -PtokencoreCandidateZip=/absolute/path/to/tokencore-3.0.0-rc.27-maven.zip clean check bootJar
+./gradlew -PtokencoreCandidateZip=/absolute/path/to/tokencore-3.0.0-rc.28-maven.zip clean check bootJar
 ```
 
 The candidate package cannot be selected by an unverified default. A local

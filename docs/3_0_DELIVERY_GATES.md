@@ -10,11 +10,17 @@ fixtures, not a real payment or live-chain audit. The latest default-branch base
 passed [independent verification](https://github.com/RunlaiDeng/java-wallet/actions/runs/51462565963):
 218 standard and 40 MySQL tests, compiled-JAR history/authorization and
 dual-JVM configuration recovery. All three administration pages also passed
-the real Chromium fixture. This separate RC27 consumer candidate adds that
+the real Chromium fixture. The previous separate RC27 consumer candidate adds that
 entire exact baseline to the previously verified [RC27 recovery
 candidate](https://github.com/RunlaiDeng/java-wallet/commit/8a90608a9bfa4036df96c4d984c75d1fa3eeaf99)
 using the same unpublished upstream artifact, without promoting the master
-pin or enabling new chain routes.
+pin or enabling new chain routes. The subsequently combined RC27 research
+[c8b06b3](https://github.com/RunlaiDeng/java-wallet/commit/c8b06b390b2eb347df5f7c20442e11ceff823abd)
+passed [official CI](https://github.com/RunlaiDeng/java-wallet/actions/runs/51475388639)
+with 240 standard tests and 40 MySQL tests plus the compiled-JAR smoke gates.
+This [separate RC28 adaptation](RC28_CONSUMER_RESEARCH.md) keeps those
+features isolated and default-disabled; it does not replace master or imply
+additional chain routes.
 
 ## Implemented routes versus verified operation
 

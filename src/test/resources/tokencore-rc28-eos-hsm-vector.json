@@ -1,0 +1,42 @@
+{
+  "oracle": "@wharfkit/antelope 4.0.2",
+  "synthetic": true,
+  "chainId": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+  "headMillis": 1700000000123,
+  "expirySeconds": 90,
+  "lastBlock": 16925473,
+  "refPrefix": 4275878552,
+  "from": "fixtureowner",
+  "to": "fixtureto111",
+  "amount": "1.2300",
+  "digest": "d94cb46e0ac8ee36e6b0460f263e15bcee1ecf4418a392a507de85cee9a4a77f",
+  "request": {
+    "compression": "none",
+    "transaction": {
+      "expiration": "2023-11-14T22:14:50",
+      "ref_block_num": 17185,
+      "ref_block_prefix": 4275878552,
+      "max_cpu_usage_ms": 0,
+      "delay_sec": 0,
+      "context_free_actions": [],
+      "actions": [
+        {
+          "account": "eosio.token",
+          "name": "transfer",
+          "authorization": [
+            {
+              "actor": "fixtureowner",
+              "permission": "active"
+            }
+          ],
+          "data": "70d5e4545d9dbb5b1042a0595d9dbb5b0c3000000000000004454f530000000000"
+        }
+      ],
+      "transaction_extensions": [],
+      "net_usage_words": 0
+    },
+    "signatures": [
+      "SIG_K1_K5qG9enux7LRezzqk83EDHqE1aC5GZ8mLDYB3fQyJZsZwMPQ4wqHyUEyTi3QNUCn8NmKpJpyDwFLctRFTgHhC38mRNN26S"
+    ]
+  }
+}
