@@ -127,6 +127,46 @@ class EvmWithdrawalEntryPointTest {
         }
     }
 
+
+    @Test
+    fun `durable native withdrawal rechecks principal plus fee after occupying nonce lane`() = insufficientAfterNonce(0)
+
+    @Test
+    fun `durable token withdrawal rechecks native fee after occupying nonce lane`() = insufficientAfterNonce(1)
+
+    @Test
+    fun `durable native collection rechecks fixed planned amount plus fee after occupying nonce lane`() = insufficientAfterNonce(2)
+
+    @Test
+    fun `durable token collection rechecks native fee after occupying nonce lane`() = insufficientAfterNonce(3)
+
+    @Test
+    fun `durable fee funding rechecks funding source amount plus fee after occupying nonce lane`() = insufficientAfterNonce(4)
+
+    @Test
+    fun `durable token principal is independently rechecked after occupying nonce lane`() {
+        for (route in listOf(1,3)) insufficientAfterNonce(route, tokenOnly = true)
+    }
+
+    private fun insufficientAfterNonce(route: Int, tokenOnly: Boolean = false) {
+        DurableFixture(Files.createDirectory(durableTemp.resolve("changed-$route-$tokenOnly"))).use { db ->
+            Bench(durableDb = db, nativeLimit = route == 0,
+                balanceAfterNonce = if (tokenOnly) null else BigInteger.ZERO,
+                tokenUnitsAfterNonce = if (tokenOnly) BigInteger.ZERO else null).use { b ->
+                reject(b, ErrorCode.INSUFFICIENT_BALANCE) { b.spend(route) }
+                assertThat(b.calls).contains("eth_getTransactionCount")
+                assertThat(db.jdbc.queryForObject("SELECT phase FROM wallet_outbound_intent", String::class.java))
+                    .isEqualTo("CANCELLED_PRE_SIGN")
+                assertThat(db.jdbc.queryForObject("SELECT active_intent_id FROM wallet_outbound_evm_lane", String::class.java)).isNull()
+                assertThat(db.jdbc.queryForObject("SELECT count(*) FROM wallet_outbound_reservation", Int::class.java)).isZero()
+                if (route == 0) {
+                    assertThat(db.jdbc.queryForObject("SELECT released FROM wallet_outbound_day_hold", Boolean::class.java)).isTrue()
+                    assertThat(BigInteger(1, db.jdbc.queryForObject("SELECT used_amount FROM wallet_outbound_day_budget", ByteArray::class.java)!!)).isZero()
+                }
+            }
+        }
+    }
+
     @Test
     fun `opted-in withdrawal without an operator key and token with a native budget stop before any node activity`() {
         DurableFixture(durableTemp).use { db ->
@@ -169,6 +209,9 @@ class EvmWithdrawalEntryPointTest {
     private inner class Bench(
         private val balance: BigInteger = BigInteger("5000000000000000000"),
         private val tokenUnits: BigInteger = BigInteger("2000000"),
+        // Node fixture changes its observed state at the pending-nonce boundary.
+        private val balanceAfterNonce: BigInteger? = null,
+        private val tokenUnitsAfterNonce: BigInteger? = null,
         private val nonceResponse: String = "0x" + bigNonce.toString(16),
         private val configured: String = "11155111",
         private val chainResponse: (Int) -> String = { "0xaa36a7" },
@@ -233,13 +276,21 @@ class EvmWithdrawalEntryPointTest {
                             "eth_getTransactionCount" -> nonceResponse.also {
                                 check(params.get(0).asString() == from && params.get(1).asString() == "pending")
                             }
-                            "eth_getBalance" -> if (params.get(0).asString() == recipient) "0x0" else "0x" + balance.toString(16)
+                            "eth_getBalance" -> {
+                                check(params.get(1).asString() == "pending")
+                                val current = if (params.get(0).asString() == recipient) BigInteger.ZERO
+                                    else if ("eth_getTransactionCount" in calls) balanceAfterNonce ?: balance else balance
+                                "0x" + current.toString(16)
+                            }
                             "eth_gasPrice" -> "0x3b9aca00"
                             "eth_call" -> {
                                 val data = params.get(0).get("data").asString()
                                 val number = when {
                                     data.startsWith("0x313ce567") -> BigInteger.valueOf(6)
-                                    data.startsWith("0x70a08231") -> tokenUnits
+                                    data.startsWith("0x70a08231") -> {
+                                        check(params.get(1).asString() == "pending")
+                                        if ("eth_getTransactionCount" in calls) tokenUnitsAfterNonce ?: tokenUnits else tokenUnits
+                                    }
                                     else -> error("Unexpected read-only fixture ABI")
                                 }
                                 "0x" + number.toString(16).padStart(64, '0')
