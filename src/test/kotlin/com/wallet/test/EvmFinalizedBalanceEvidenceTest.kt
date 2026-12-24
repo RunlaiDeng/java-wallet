@@ -181,7 +181,7 @@ class EvmFinalizedBalanceEvidenceTest {
             server.createContext("/") { exchange ->
                 exchange.use {
                     val request = mapper.readTree(exchange.requestBody.readAllBytes())
-                    requests += request
+                    requests.add(request)
                     val reply = mapper.createObjectNode().put("jsonrpc", "2.0")
                     reply.set("id", request["id"])
                     when (request["method"].asString()) {
