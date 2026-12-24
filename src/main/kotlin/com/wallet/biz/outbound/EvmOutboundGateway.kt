@@ -28,8 +28,11 @@ class EvmOutboundGateway(
     private val locks = Array(128) { Any() }
 
     fun open(): Network {
+        durable?.checkFixtureMode(durableEnabled)
         val expected = EvmOutboundFields.chainId(walletProperties.tokencore.ethereumChainId)
-        val network = Network(rpcClient.ethRpc(), expected)
+        val client = if (durable?.exposureFixtureMode == true) EthRpc.exposureFixtureLoopback(rpcClient.getETHRpcUrl())
+            else rpcClient.ethRpc()
+        val network = Network(client, expected)
         return try {
             requireIdentity(network)
             network
@@ -58,8 +61,9 @@ class EvmOutboundGateway(
         authority: EvmSpendAuthority? = null, dailyMaximum: BigDecimal? = null,
         // All production routes must supply a fresh pending-balance check
         // against the exact intended amounts, including scheduler paths.
-        preflight: () -> Unit
+        preflight: () -> EvmPendingExposureBalance?
     ): EvmSubmission {
+        durable?.checkFixtureMode(durableEnabled)
         val sender = EvmOutboundFields.address(from)
         val destination = EvmOutboundFields.address(to)
         val payload = EvmOutboundFields.data(data)
@@ -97,10 +101,20 @@ class EvmOutboundGateway(
                 }
                 DailyOutboundBudget.Limit("native", value, AmountUnits.uint256(it, 18, "daily withdrawal limit"))
             }
+            if (engine.exposureFixtureMode) {
+                check(network.chainId.toString() == "11155111" && network.rpc.exposureFixtureOnly)
+                val plan = EvmExposurePlan.fromTerms(destination,value,gasPrice,BigInteger.valueOf(gasLimit),payload)
+                // No actual HSM or node write invokes in the fixture branch.
+                // Even an already acknowledged synthetic fixture reference
+                // cannot leak as a successful service result.
+                engine.executeExposureFixture(scoped,sender,walletCode,plan,daily,::nonce,preflight,
+                    ExposureFixtureOutcome.STOP_WITHOUT_SIGNING)
+                throw ExposureFixtureStopped()
+            }
             return engine.execute(
                 scoped, "eip155:${network.chainId}", sender,
                 listOf(walletCode, destination, value.toString(), gasPrice.toString(), gasLimit.toString(), payload),
-                daily, ::nonce, ::sign, { requireIdentity(network) }, ::send, preflight
+                daily, ::nonce, ::sign, { requireIdentity(network) }, ::send, preflight = { preflight() }
             )
         }
         if (authority != null || dailyMaximum != null) throw EvmOutboundFields.invalid("Durable EVM mode is not enabled")

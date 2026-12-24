@@ -9,9 +9,11 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.HexFormat
 import javax.sql.DataSource
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.ConnectionCallback
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
+import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.stereotype.Service
 
 @ConsistentCopyVisibility
@@ -42,11 +44,60 @@ data class EvmIntentStatus(val phase: String, val transactionHash: String?)
 
 /** Only activated by the common gateway when explicitly configured at startup. */
 @Service
-class EvmDurableCoordinator(
-    source: DataSource, private val properties: WalletProperties
+class EvmDurableCoordinator private constructor(
+    source: DataSource, private val properties: WalletProperties,
+    private val exposurePermit: EvmExposureFixturePermit?
 ) {
+    @Autowired
+    constructor(source: DataSource, properties: WalletProperties) : this(source, properties, null)
+
+    private val fixtureDatabase = EvmExposureFixturePermit.reservedFixtureDatabase(source)
     private val jdbc = JdbcTemplate(source)
-    private val ledger = OutboundLedger(jdbc, DataSourceTransactionManager(source), utcDay = ::databaseUtcDay)
+    private val ledger = OutboundLedger(jdbc, DataSourceTransactionManager(source), utcDay = ::databaseUtcDay,
+        exposureFixture = exposurePermit)
+    internal val exposureFixtureMode: Boolean get() = exposurePermit != null
+
+    internal fun checkFixtureMode(gatewayDurable: Boolean = properties.operations.durableEvm) {
+        if (fixtureDatabase != exposureFixtureMode || (exposureFixtureMode &&
+                (!properties.operations.durableEvm || !gatewayDurable || properties.tokencore.ethereumChainId != "11155111"))) {
+            throw EvmOutboundFields.unavailable("Exposure fixture database cannot be mixed with ordinary or disabled modes")
+        }
+    }
+
+    companion object {
+        /** Explicit CI-only factory, never selected by Spring or runtime config. */
+        internal fun forExposureFixture(source: DriverManagerDataSource, properties: WalletProperties): EvmDurableCoordinator {
+            val permit = EvmExposureFixturePermit.obtain(source, properties)
+            return EvmDurableCoordinator(source, properties, permit).also {
+                it.checkFixtureMode()
+                it.verifyFixtureSchema()
+                it.ledger.requireExposureHistory()
+            }
+        }
+    }
+
+    private fun verifyFixtureSchema() {
+        val mysql = checkNotNull(jdbc.execute(ConnectionCallback { it.metaData.databaseProductName == "MySQL" }))
+        if (mysql) {
+            verifyDurableSchema()
+            val engines = jdbc.query(
+                """SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+                   AND TABLE_NAME IN ('wallet_outbound_evm_research_origin','wallet_outbound_evm_exposure')""".trimIndent(),
+                { row, _ -> row.getString(1) }
+            )
+            check(engines.size == 2 && engines.all { "InnoDB".equals(it, ignoreCase = true) })
+        }
+        jdbc.queryForList("SELECT network_ref, account_ref, active_intent_id, floor_nonce FROM wallet_outbound_evm_lane WHERE 1=0")
+        jdbc.queryForList("SELECT intent_id FROM wallet_outbound_evm_research_origin WHERE 1=0")
+        jdbc.queryForList("SELECT intent_id,network_ref,account_ref,nonce_ref,fingerprint,native_principal_wei,native_max_fee_wei,gas_price_wei,gas_limit,tx_to,calldata_hash,token_contract,token_recipient,token_principal_units,tx_ref FROM wallet_outbound_evm_exposure WHERE 1=0")
+    }
+
+    /** Read/observe/cancel through the real repository for fixture assertions only. */
+    internal fun exposureFixtureLedger(): OutboundLedger {
+        check(exposureFixtureMode)
+        checkFixtureMode()
+        return ledger
+    }
 
     private fun databaseUtcDay(): LocalDate = checkNotNull(jdbc.execute(ConnectionCallback { connection ->
         // Read one authoritative UTC date on the same transactional connection
@@ -65,6 +116,7 @@ class EvmDurableCoordinator(
 
     @PostConstruct
     fun verifyDurableSchema() {
+        checkFixtureMode()
         if (!properties.operations.durableEvm) return
         val installed = jdbc.query(
             """SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
@@ -78,10 +130,12 @@ class EvmDurableCoordinator(
         jdbc.queryForList("SELECT network_ref, account_ref, active_intent_id, floor_nonce FROM wallet_outbound_evm_lane WHERE 1=0")
     }
 
-    internal fun status(authority: EvmSpendAuthority, network: String): EvmIntentStatus? =
-        ledger.findScoped(authority.actor, network, authority.key)?.let {
+    internal fun status(authority: EvmSpendAuthority, network: String): EvmIntentStatus? {
+        checkFixtureMode()
+        return ledger.findScoped(authority.actor, network, authority.key)?.let {
             EvmIntentStatus(it.phase.name, it.transactionRef?.let { hash -> "0x$hash" })
         }
+    }
 
     internal fun execute(
         authority: EvmSpendAuthority, network: String, account: String, terms: List<String>,
@@ -89,6 +143,43 @@ class EvmDurableCoordinator(
         sign: (BigInteger) -> EvmSignedEnvelope.Validated,
         beforeSubmit: () -> Unit, submit: (EvmSignedEnvelope.Validated) -> Unit,
         preflight: () -> Unit = {}
+    ): EvmSubmission {
+        checkFixtureMode()
+        check(!exposureFixtureMode) { "Ordinary coordinator entry cannot select exposure fixture" }
+        return executeInternal(authority,network,account,terms,daily,pendingNonce,sign,beforeSubmit,submit,preflight,null)
+    }
+
+    private data class FixtureCheck(val plan: EvmExposurePlan, val snapshot: () -> EvmPendingExposureBalance?)
+    /** Only synthetic effects, never real gateway HSM/write callbacks even if configured. */
+    internal fun executeExposureFixture(
+        authority: EvmSpendAuthority, account: String, walletCode: String, plan: EvmExposurePlan,
+        daily: DailyOutboundBudget.Limit?, pendingNonce: () -> BigInteger,
+        snapshot: () -> EvmPendingExposureBalance?, outcome: ExposureFixtureOutcome
+    ): EvmSubmission {
+        check(exposureFixtureMode)
+        checkFixtureMode()
+        if (daily != null && (authority.purpose != OutboundLedger.Purpose.WITHDRAW ||
+                plan.tokenContract != null || daily.asset != "native" || daily.amount != plan.nativePrincipalWei))
+            throw EvmOutboundFields.invalid("Exposure fixture daily cap is only native withdrawal principal")
+        ledger.requireExposureHistory()
+        val terms = plan.terms(walletCode)
+        // Deterministic non-transaction placeholder reference, explicitly not a real signed envelope.
+        fun synthetic(nonce: BigInteger): EvmSignedEnvelope.Validated {
+            if (outcome == ExposureFixtureOutcome.STOP_WITHOUT_SIGNING) throw ExposureFixtureStopped()
+            val hash = digest(listOf("exposure-lab-no-signature",authority.actor,authority.key,account,nonce.toString()) + terms)
+            return EvmSignedEnvelope.Validated("fixture-no-signed-bytes","0x$hash")
+        }
+        return executeInternal(authority,EvmExposureFixturePermit.network,account,terms,daily,pendingNonce,::synthetic,{},
+            { if (outcome == ExposureFixtureOutcome.SYNTHETIC_UNKNOWN) error("Synthetic write outcome unknown") },
+            {},FixtureCheck(plan,snapshot))
+    }
+
+    private fun executeInternal(
+        authority: EvmSpendAuthority, network: String, account: String, terms: List<String>,
+        daily: DailyOutboundBudget.Limit?, pendingNonce: () -> BigInteger,
+        sign: (BigInteger) -> EvmSignedEnvelope.Validated,
+        beforeSubmit: () -> Unit, submit: (EvmSignedEnvelope.Validated) -> Unit,
+        preflight: () -> Unit, fixture: FixtureCheck?
     ): EvmSubmission {
         val fingerprint = digest(listOf("wallet/evm/intent/v1", network, account) + terms +
             listOf(daily?.asset ?: "", daily?.amount?.toString() ?: "", daily?.maximum?.toString() ?: ""))
@@ -113,8 +204,14 @@ class EvmDurableCoordinator(
             // pending balance read and the first signing claim. A same-key
             // worker must independently preflight and contend for that claim.
             // This is NOT a durable monetary reservation or settlement proof.
+            var sampled: EvmPendingExposureBalance? = null
             try {
-                preflight()
+                if (fixture == null) preflight() else {
+                    val observed = fixture.snapshot() ?: throw EvmOutboundFields.invalid("Missing fresh exposure fixture balances")
+                    // Validate once before cancellation is still possible, then bind again in the DB transaction.
+                    sampled = observed
+                    fixture.plan.verifyBalance(observed)
+                }
             } catch (failure: Exception) {
                 try {
                     // One DB transaction releases only this pre-sign intent's
@@ -135,7 +232,8 @@ class EvmDurableCoordinator(
                 throw failure
             }
             val claimed = try {
-                ledger.beginSigning(request.id)
+                if (fixture == null) ledger.beginSigning(request.id)
+                else ledger.beginExposureFixtureSigning(request.id,resource,fingerprint,fixture.plan,checkNotNull(sampled))
             } catch (conflict: OutboundLedger.Conflict) {
                 // A different same-key precheck may have already acknowledged
                 // while this one's (successful) fresh read was in progress.

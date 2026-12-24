@@ -22,7 +22,8 @@ internal class OutboundLedger(
     private val jdbc: JdbcOperations,
     transactionManager: PlatformTransactionManager,
     clock: Clock = Clock.systemUTC(),
-    private val utcDay: () -> LocalDate = { LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC) }
+    private val utcDay: () -> LocalDate = { LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC) },
+    private val exposureFixture: EvmExposureFixturePermit? = null
 ) {
     private val dailyBudget = DailyOutboundBudget(jdbc)
     // A caller must not carry these locks across sign/RPC or roll a reservation
@@ -53,6 +54,10 @@ internal class OutboundLedger(
         require(network.matches(networkPattern))
         require(fingerprint.matches(hashPattern))
         return atomic {
+            if (exposureFixture != null) {
+                if (network != EvmExposureFixturePermit.network) throw Conflict("Exposure fixture requires Sepolia")
+                requireExposureHistory()
+            }
             // Duplicate INSERT alone can acquire a shared lock in InnoDB and
             // deadlock when multiple retries upgrade to FOR UPDATE. A no-op
             // duplicate update takes the exclusive lock from the start and never
@@ -71,8 +76,39 @@ internal class OutboundLedger(
                 "$SELECT WHERE actor_scope=? AND network_ref=? AND idempotency_key=? FOR UPDATE",
                 rowMapper, actor.bytes(), network.bytes(), key.bytes()
             ).singleOrNull() ?: error("No request found after opening outbound intent")
-            row.requireExact(purpose, fingerprint)
+            val exact = row.requireExact(purpose, fingerprint)
+            if (exposureFixture != null) {
+                jdbc.update(
+                    "INSERT INTO wallet_outbound_evm_research_origin (intent_id) VALUES (?) ON DUPLICATE KEY UPDATE intent_id=intent_id",
+                    exact.id
+                )
+            }
+            exact
         }
+    }
+
+    /** Do not infer an old exposure from a fingerprint, a daily cap or an ACK. */
+    internal fun requireExposureHistory() {
+        check(exposureFixture != null)
+        val unknown = jdbc.queryForObject(
+            """SELECT COUNT(*) FROM wallet_outbound_intent i
+               LEFT JOIN wallet_outbound_evm_research_origin o ON o.intent_id=i.intent_id
+               LEFT JOIN wallet_outbound_evm_exposure e ON e.intent_id=i.intent_id
+               LEFT JOIN wallet_outbound_evm_lane l ON l.network_ref=e.network_ref AND l.account_ref=e.account_ref
+               WHERE o.intent_id IS NULL OR
+                   (i.phase IN ('REQUESTED','RESERVED','CANCELLED_PRE_SIGN') AND e.intent_id IS NOT NULL) OR
+                   (i.phase NOT IN ('REQUESTED','RESERVED','CANCELLED_PRE_SIGN') AND e.intent_id IS NULL) OR
+                   (e.intent_id IS NOT NULL AND (e.network_ref <> i.network_ref OR e.fingerprint <> i.fingerprint OR
+                       l.active_intent_id IS NULL OR l.active_intent_id <> i.intent_id OR
+                       (e.tx_ref IS NULL AND i.tx_ref IS NOT NULL) OR (e.tx_ref IS NOT NULL AND i.tx_ref IS NULL) OR
+                       e.tx_ref <> i.tx_ref))""".trimIndent(),
+            Int::class.java
+        )
+        val unexplainedFloor = jdbc.queryForObject(
+            """SELECT COUNT(*) FROM wallet_outbound_evm_lane l
+               LEFT JOIN wallet_outbound_evm_exposure e ON e.network_ref=l.network_ref AND e.account_ref=l.account_ref
+               WHERE l.floor_nonce IS NOT NULL AND e.intent_id IS NULL""".trimIndent(),Int::class.java)
+        if (unknown != 0 || unexplainedFloor != 0) throw Conflict("Exposure fixture contains unknown or inconsistent historical intents")
     }
 
     fun find(id: String): Intent? =
@@ -96,8 +132,10 @@ internal class OutboundLedger(
     }
 
     /** All resources are claimed as one transaction. Competing rows cannot each acquire a portion. */
-    fun reserve(id: String, resources: List<Resource>, daily: DailyOutboundBudget.Limit? = null): Intent =
-        reserve(id, resources, daily, evmLane = null)
+    fun reserve(id: String, resources: List<Resource>, daily: DailyOutboundBudget.Limit? = null): Intent {
+        check(exposureFixture == null) { "Exposure fixture only uses the exact EVM lane reservation" }
+        return reserve(id, resources, daily, evmLane = null)
+    }
 
     /** Claim one account lane and one precise nonce, atomically with any day budget. */
     fun reserveEvm(id: String, resource: Resource.EvmNonce, daily: DailyOutboundBudget.Limit?): Intent =
@@ -147,7 +185,54 @@ internal class OutboundLedger(
     }
 
     /** Persist that signing started; only the first worker may call the signer. */
-    fun beginSigning(id: String): Boolean = claimTransition(id, Phase.RESERVED, Phase.SIGNING)
+    fun beginSigning(id: String): Boolean {
+        check(exposureFixture == null) { "Exposure fixture signing claim requires exact monetary hold" }
+        return claimTransition(id, Phase.RESERVED, Phase.SIGNING)
+    }
+
+    /** One transaction both records the exact money bound and claims SIGNING. */
+    internal fun beginExposureFixtureSigning(
+        id: String, resource: Resource.EvmNonce, fingerprint: String,
+        plan: EvmExposurePlan, snapshot: EvmPendingExposureBalance
+    ): Boolean = atomic {
+        check(exposureFixture != null)
+        val stored = lockRow(id)
+        val row = stored.intent
+        if (row.phase == Phase.SIGNING) return@atomic false
+        ensure(row, Phase.RESERVED)
+        if (row.network != EvmExposureFixturePermit.network || stored.fingerprint != fingerprint ||
+            row.network != resource.network || held(id) != listOf(resource.key()))
+            throw Conflict("Exposure intent coordinates do not match")
+        if (lockEvmLane(resource).active != id) throw Conflict("Exposure intent does not own the account lane")
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM wallet_outbound_evm_research_origin WHERE intent_id=?", Int::class.java,id) != 1)
+            throw Conflict("Exposure fixture intent origin is unknown")
+        plan.verifyBalance(snapshot)
+        try {
+            jdbc.update(
+                """INSERT INTO wallet_outbound_evm_exposure
+                   (intent_id,network_ref,account_ref,nonce_ref,fingerprint,native_principal_wei,
+                    native_max_fee_wei,gas_price_wei,gas_limit,tx_to,calldata_hash,
+                    token_contract,token_recipient,token_principal_units)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""".trimIndent(),
+                id,resource.network.bytes(),resource.account.lowercase(Locale.ROOT).bytes(),resource.nonce.toString().bytes(),
+                HexFormat.of().parseHex(fingerprint),plan.nativePrincipalWei.exposureWord(),plan.maximumFeeWei.exposureWord(),
+                plan.gasPriceWei.exposureWord(),plan.gasLimit.exposureWord(),plan.destination.bytes(),
+                HexFormat.of().parseHex(plan.calldataHash),plan.tokenContract?.bytes(),plan.tokenRecipient?.bytes(),
+                plan.tokenPrincipalUnits?.exposureWord()
+            )
+        } catch (_: DuplicateKeyException) {
+            throw Conflict("Exposure fixture account or intent already has an unresolved monetary hold")
+        }
+        change(row, Phase.SIGNING)
+        true
+    }
+
+    private fun BigInteger.exposureWord(): ByteArray {
+        require(EvmExposurePlan.uint(this))
+        val signed = toByteArray()
+        val start = (signed.size - 32).coerceAtLeast(0)
+        return ByteArray(32).also { signed.copyInto(it,32-(signed.size-start),start,signed.size) }
+    }
 
     /** Records an expected transaction identity that an independent adapter has checked. */
     fun recordSigned(id: String, transactionRef: String): Intent = atomic {
@@ -155,6 +240,9 @@ internal class OutboundLedger(
         val tx = normalizedHash(transactionRef)
         if (row.phase == Phase.SIGNED && row.transactionRef == tx) return@atomic row
         ensure(row, Phase.SIGNING)
+        if (exposureFixture != null) check(jdbc.update(
+            "UPDATE wallet_outbound_evm_exposure SET tx_ref=? WHERE intent_id=? AND tx_ref IS NULL",
+            tx.bytes(),id) == 1) { "Exposure fixture is missing its immutable hold" }
         change(row, Phase.SIGNED, tx = tx)
     }
 
@@ -169,6 +257,7 @@ internal class OutboundLedger(
     }
 
     fun recordAcceptance(id: String, transactionRef: String): Intent = atomic {
+        check(exposureFixture == null) { "Exposure fixture must use the EVM lane-specific acceptance" }
         val row = lock(id)
         matchesTransaction(row, transactionRef)
         if (row.phase == Phase.SUBMITTED) return@atomic row
@@ -188,11 +277,17 @@ internal class OutboundLedger(
         val lane = lockEvmLane(resource)
         if (lane.active != id) throw Conflict("EVM account lane has a different active intent")
         val next = resource.nonce.add(BigInteger.ONE)
-        check(jdbc.update(
-            """UPDATE wallet_outbound_evm_lane SET active_intent_id=NULL, floor_nonce=?
-               WHERE network_ref=? AND account_ref=? AND active_intent_id=?""".trimIndent(),
-            next.toString().bytes(), resource.network.bytes(), resource.account.lowercase(Locale.ROOT).bytes(), id
-        ) == 1)
+        val sql = if (exposureFixture != null) {
+            val tx = jdbc.queryForObject("SELECT tx_ref FROM wallet_outbound_evm_exposure WHERE intent_id=?",
+                ByteArray::class.java,id)?.decodeToString()
+            if (tx != normalizedHash(transactionRef)) throw Conflict("Exposure fixture hash does not match hold")
+            // A synthetic ACK is not finality. No release, even at ACK/reorg.
+            """UPDATE wallet_outbound_evm_lane SET floor_nonce=?
+               WHERE network_ref=? AND account_ref=? AND active_intent_id=?""".trimIndent()
+        } else """UPDATE wallet_outbound_evm_lane SET active_intent_id=NULL, floor_nonce=?
+               WHERE network_ref=? AND account_ref=? AND active_intent_id=?""".trimIndent()
+        check(jdbc.update(sql,next.toString().bytes(), resource.network.bytes(),
+            resource.account.lowercase(Locale.ROOT).bytes(), id) == 1)
         change(row, Phase.SUBMITTED)
     }
 
@@ -248,6 +343,9 @@ internal class OutboundLedger(
         val row = lock(id)
         if (row.phase == Phase.CANCELLED_PRE_SIGN) return@atomic row
         ensure(row, Phase.REQUESTED, Phase.RESERVED)
+        if (exposureFixture != null && jdbc.queryForObject(
+                "SELECT COUNT(*) FROM wallet_outbound_evm_exposure WHERE intent_id=?", Int::class.java,id) != 0)
+            throw Conflict("An exposure hold cannot be released by cancellation")
         // Match the exact reserved EVM account and this intent ID. In the
         // optional EVM schema, acquire the account row before budget/resource
         // changes (same lock order as reserveEvm). A plain generic reservation
@@ -284,9 +382,11 @@ internal class OutboundLedger(
                 Kind.valueOf(r.getString("resource_kind")), r.getBytes("coordinate").decodeToString()) }, id
         ).sorted()
 
-    private fun lock(id: String): Intent =
-        jdbc.query("$SELECT WHERE intent_id=? FOR UPDATE", rowMapper, id).singleOrNull()?.intent
+    private fun lockRow(id: String): Row =
+        jdbc.query("$SELECT WHERE intent_id=? FOR UPDATE", rowMapper, id).singleOrNull()
             ?: throw Conflict("Unknown outbound intent")
+
+    private fun lock(id: String): Intent = lockRow(id).intent
 
     private fun change(row: Intent, phase: Phase, tx: String? = row.transactionRef, block: String? = row.blockRef): Intent {
         check(jdbc.update(

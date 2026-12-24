@@ -20,14 +20,15 @@ class RpcClient {
     private val logger = LoggerFactory.getLogger(RpcClient::class.java)
 
     fun getGasPrice(): Int = gasPrice { ethRpc() }
-    fun getGasPrice(rpc: EthRpc): Int = gasPrice { rpc }
-    private fun gasPrice(rpc: () -> EthRpc): Int {
+    fun getGasPrice(rpc: EthRpc): Int = gasPrice(allowFallback = !rpc.exposureFixtureOnly) { rpc }
+    private fun gasPrice(allowFallback: Boolean = true, rpc: () -> EthRpc): Int {
         val nodePrice = runCatching {
             val response = rpc().ethGasPrice().send()
             require(!response.hasError())
             response.gasPrice.toBigDecimal().movePointLeft(9).positiveInt()
         }.getOrNull()
         if (nodePrice != null) return nodePrice
+        if (!allowFallback) throw BizException(ErrorCode.ERROR_PARAM.code, "Exposure fixture gas estimate unavailable")
 
         val fallback = cacheService.getSysConfig(SysConfigKey.ETH_GAS_FALLBACK_URL).trim()
         if (fallback.isNotEmpty()) {

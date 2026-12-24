@@ -8,6 +8,7 @@ import com.wallet.biz.domain.dict.KeyType
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.outbound.EvmOutboundGateway
 import com.wallet.biz.outbound.EvmSpendAuthority
+import com.wallet.biz.outbound.EvmPendingExposureBalance
 import com.wallet.biz.outbound.TronDurableGateway
 import com.wallet.biz.outbound.TronSubmissionJournal
 import com.wallet.biz.request.HsmRequest
@@ -63,7 +64,9 @@ class SendFeeServiceImpl : SendFeeService{
                         network, source.address, source.walletCode, row.address, amount, gasPrice, 21000L, null,
                         evmOutbound.queueAuthority(row.id, EvmSpendAuthority.QueueKind.FUND_FEES),
                         preflight = {
-                            EvmWithdrawalBudget.requireNative(amount, ethUtils.getBalanceWei(network.rpc, source.address), gasPrice, 21000L)
+                            val fresh = ethUtils.getBalanceWei(network.rpc, source.address)
+                            EvmWithdrawalBudget.requireNative(amount, fresh, gasPrice, 21000L)
+                            EvmPendingExposureBalance(fresh)
                         }
                     )
                     if (!result.replay) walletXService.saveWithReocord(amount, result.hash, row.address, source.address, WithType.SEND_FEE, ChainType.ETHEREUM, "")

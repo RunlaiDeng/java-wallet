@@ -11,6 +11,7 @@ import com.wallet.biz.handler.service.CollectService
 import com.wallet.biz.outbound.EvmOutboundGateway
 import com.wallet.biz.outbound.LegacyForkOutboundSafety
 import com.wallet.biz.outbound.EvmSpendAuthority
+import com.wallet.biz.outbound.EvmPendingExposureBalance
 import com.wallet.biz.outbound.TronDurableGateway
 import com.wallet.biz.outbound.TronSubmissionJournal
 import com.wallet.biz.request.HsmRequest
@@ -242,7 +243,9 @@ class CollectServiceImpl : CollectService{
                 network, row.address, source.walletCode, destination, amount, gasPrice, gasLimit, null,
                 evmOutbound.queueAuthority(row.id, EvmSpendAuthority.QueueKind.SWEEP_NATIVE),
                 preflight = {
-                    EvmWithdrawalBudget.requireNative(amount, ethUtils.getBalanceWei(network.rpc, row.address), gasPrice, gasLimit)
+                    val fresh = ethUtils.getBalanceWei(network.rpc, row.address)
+                    EvmWithdrawalBudget.requireNative(amount, fresh, gasPrice, gasLimit)
+                    EvmPendingExposureBalance(fresh)
                 }
             )
             waitCollectService.clearByBean(row)
@@ -280,6 +283,7 @@ class CollectServiceImpl : CollectService{
                         val freshToken = ethUtils.getWithdrawalTokenBalance(network.rpc, contract, row.address)
                         val freshNative = ethUtils.getBalanceWei(network.rpc, row.address)
                         EvmWithdrawalBudget.requireTokenBalances(units, freshToken, freshNative, gasPrice, gasLimit)
+                        EvmPendingExposureBalance(freshNative,freshToken)
                     }
                 )
                 waitCollectService.clearByBean(row)

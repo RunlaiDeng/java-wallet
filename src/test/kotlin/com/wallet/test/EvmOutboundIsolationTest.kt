@@ -154,7 +154,7 @@ class EvmOutboundIsolationTest {
 
         fun trySend(): String = gateway.open().use {
             gateway.submit(it, key.address, "synthetic-only", recipient, BigDecimal("0.01"), 1, 21000L, null,
-                preflight = { /* This fixture isolates envelope and nonce handling, not balances. */ }).hash
+                preflight = { /* This fixture isolates envelope and nonce handling, not balances. */ null }).hash
         }
 
         override fun close() {

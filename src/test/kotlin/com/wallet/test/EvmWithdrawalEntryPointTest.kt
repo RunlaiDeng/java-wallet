@@ -11,6 +11,8 @@ import com.wallet.biz.domain.po.SignEthereumPo
 import com.wallet.biz.handler.service.impl.CollectServiceImpl
 import com.wallet.biz.handler.service.impl.SendFeeServiceImpl
 import com.wallet.biz.outbound.EvmOutboundGateway
+import com.wallet.biz.outbound.ExposureFixtureStopped
+import com.wallet.biz.outbound.EvmDurableCoordinator
 import com.wallet.biz.outbound.WithdrawalPolicyGuard
 import com.wallet.biz.request.HsmRequest
 import com.wallet.biz.rpc.RpcClient
@@ -170,6 +172,50 @@ class EvmWithdrawalEntryPointTest {
         }
     }
 
+
+    @Test
+    fun `all five actual service entrypoints bind an exact monetary exposure in the isolated ledger before stopping`() {
+        for (route in 0..4) {
+            ExposureDbFixture(Files.createDirectory(durableTemp.resolve("exposure-route-$route"))).use { db ->
+                Bench(researchDb=db,nativeLimit=route==0).use { b ->
+                    assertThrows<ExposureFixtureStopped>{b.spend(route)}
+                    assertThat(b.captured.get()).isNull() // actual configured HSM substitute never called
+                    assertThat(b.calls).doesNotContain("eth_sendRawTransaction")
+                    assertThat(db.count("wallet_outbound_evm_exposure")).isEqualTo(1)
+                    assertThat(db.jdbc.queryForObject("SELECT phase FROM wallet_outbound_intent",String::class.java))
+                        .isEqualTo("SIGNING")
+                    assertThat(db.jdbc.queryForObject("SELECT active_intent_id FROM wallet_outbound_evm_lane",String::class.java))
+                        .isEqualTo(db.jdbc.queryForObject("SELECT intent_id FROM wallet_outbound_evm_exposure",String::class.java))
+                    assertThat(db.binary("account_ref")).isEqualTo(from)
+                    assertThat(db.binary("nonce_ref")).isEqualTo(bigNonce.toString())
+                    assertThat(db.word("native_max_fee_wei")).isEqualTo(gasFee)
+                    val principal=listOf(BigInteger.TEN.pow(18),BigInteger.ZERO,BigInteger("5000000000000000000").subtract(gasFee),BigInteger.ZERO,gasFee)[route]
+                    assertThat(db.word("native_principal_wei")).isEqualTo(principal)
+                    if(route==1 || route==3) {
+                        assertThat(db.word("token_principal_units")).isEqualTo(if(route==1) 1_000_000.toBigInteger() else 2_000_000.toBigInteger())
+                        assertThat(db.binary("token_contract")).isEqualTo(contract)
+                        assertThat(db.binary("token_recipient")).isEqualTo(recipient)
+                    } else assertThat(db.binary("token_contract")).isNull()
+                    assertThat(db.binary("tx_ref")).isNull() // no signer or fake ACK through actual service path
+                    if(route==0) assertThat(BigInteger(1,db.jdbc.queryForObject("SELECT amount FROM wallet_outbound_day_hold",ByteArray::class.java)!!)).isEqualTo(principal)
+                    else assertThat(db.count("wallet_outbound_day_hold")).isZero()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `ordinary gateway with the isolated research database cannot even open a node in disabled mode`() {
+        ExposureDbFixture(durableTemp).use { db ->
+            val props=WalletProperties()
+            val rpc=mock(RpcClient::class.java)
+            val hsm=mock(HsmRequest::class.java)
+            val gateway=EvmOutboundGateway(rpc,props,hsm,EvmDurableCoordinator(db.source,props))
+            assertThrows<BizException>{gateway.open()}
+            org.mockito.Mockito.verifyNoInteractions(rpc,hsm)
+        }
+    }
+
     @Test
     fun `opted-in withdrawal without an operator key and token with a native budget stop before any node activity`() {
         DurableFixture(durableTemp).use { db ->
@@ -219,6 +265,7 @@ class EvmWithdrawalEntryPointTest {
         private val configured: String = "11155111",
         private val chainResponse: (Int) -> String = { "0xaa36a7" },
         private val durableDb: DurableFixture? = null,
+        private val researchDb: ExposureDbFixture? = null,
         private val nativeLimit: Boolean = false
     ) : AutoCloseable {
         val captured = AtomicReference<SignEthereumPo>()
@@ -228,7 +275,7 @@ class EvmWithdrawalEntryPointTest {
         private val fixture = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         private val props = WalletProperties().apply {
             operations.withdrawEnabled = true
-            operations.durableEvm = durableDb != null
+            operations.durableEvm = durableDb != null || researchDb != null
             tokencore.ethereumChainId = configured
         }
         private val token = Token().apply {
@@ -264,7 +311,7 @@ class EvmWithdrawalEntryPointTest {
         }
         private val gateway = EvmOutboundGateway(rpc, props, HsmRequest().apply {
             chainSigningService = ChainSigningService(hsm, chains, props, mapper, RestClient.create())
-        }, durableDb?.engine())
+        }, researchDb?.engine(props) ?: durableDb?.engine())
 
         init {
             fixture.createContext("/") { exchange ->
@@ -313,7 +360,7 @@ class EvmWithdrawalEntryPointTest {
             fixture.start()
         }
 
-        fun withdraw(asset: Boolean, amount: String = "1", key: String? = if (durableDb != null) "fixture-key" else null): String {
+        fun withdraw(asset: Boolean, amount: String = "1", key: String? = if (durableDb != null || researchDb != null) "fixture-key" else null): String {
             val wallet = WalletXServiceImpl().apply {
                 walletProperties = props
                 evmOutbound = gateway
@@ -339,7 +386,7 @@ class EvmWithdrawalEntryPointTest {
                 this.amount = amount.toBigDecimal()
                 gas = 1
                 if (asset) symbol = "FIXTURE"
-            }, if (durableDb != null) 19L else null, key)
+            }, if (durableDb != null || researchDb != null) 19L else null, key)
         }
 
         fun spend(route: Int) {

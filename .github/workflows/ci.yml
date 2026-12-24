@@ -60,6 +60,7 @@ jobs:
             build/test-results/outbound-mysql/TEST-com.wallet.test.OutboundLedgerTest.xml
             build/test-results/outbound-mysql/TEST-com.wallet.test.EvmDurableCoordinatorTest.xml
             build/test-results/outbound-mysql/TEST-com.wallet.test.EvmWithdrawalEntryPointTest.xml
+            build/test-results/outbound-mysql/TEST-com.wallet.test.EvmExposureResearchTest.xml
             build/test-results/outbound-mysql/TEST-com.wallet.test.EvmReceiptObservationTest.xml
             build/test-results/outbound-mysql/TEST-com.wallet.test.TronSubmissionJournalTest.xml
           if-no-files-found: ignore

@@ -16,6 +16,7 @@ import com.wallet.biz.domain.vo.TransactionVo
 import com.wallet.biz.outbound.EvmOutboundGateway
 import com.wallet.biz.outbound.EvmOutboundFields
 import com.wallet.biz.outbound.EvmSpendAuthority
+import com.wallet.biz.outbound.EvmPendingExposureBalance
 import com.wallet.biz.outbound.TronDurableGateway
 import com.wallet.biz.outbound.TronSubmissionJournal
 import com.wallet.biz.outbound.WithdrawalPolicyGuard
@@ -622,6 +623,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                 val tokenBalance = ethUtils.getWithdrawalTokenBalance(network.rpc, contract, from)
                 val nativeBalance = ethUtils.getBalanceWei(network.rpc, from)
                 EvmWithdrawalBudget.requireTokenBalances(atomic, tokenBalance, nativeBalance, gasPrice, gasLimit)
+                EvmPendingExposureBalance(nativeBalance,tokenBalance)
             }
         )
         if (!result.replay) saveWithReocord(amount, result.hash, to, from, WithType.SEND, ChainType.ETHEREUM, checkNotNull(sendPo.symbol))
@@ -637,7 +639,9 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         val result = evmOutbound.submit(
             network, from, checkNotNull(sendPo.fromWalletCode), to, amount, gasPrice, gasLimit, sendPo.data, authority, daily,
             preflight = {
-                EvmWithdrawalBudget.requireNative(amount, ethUtils.getBalanceWei(network.rpc, from), gasPrice, gasLimit)
+                val fresh = ethUtils.getBalanceWei(network.rpc, from)
+                EvmWithdrawalBudget.requireNative(amount, fresh, gasPrice, gasLimit)
+                EvmPendingExposureBalance(fresh)
             }
         )
         if (!result.replay) saveWithReocord(amount, result.hash, to, from, WithType.SEND, ChainType.ETHEREUM, "")
