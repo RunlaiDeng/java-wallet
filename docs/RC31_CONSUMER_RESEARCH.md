@@ -13,13 +13,16 @@ experiments, and does not enable any new backend route.
 - Source commit: [d3c2b99982df927bfd11336d842e9db121ff6e03](https://github.com/RunlaiDeng/tokencore/tree/d3c2b99982df927bfd11336d842e9db121ff6e03)
 - Upstream [candidate CI 51671498898](https://github.com/RunlaiDeng/tokencore/actions/runs/51671498898):
   Java 21 and Java 25 tests and local TVM job completed successfully.
-- [Official artifact 17803585756](https://github.com/RunlaiDeng/tokencore/actions/runs/51671498898/artifacts/17803585756):
+- [Official isolated artifact 17803585756](https://github.com/RunlaiDeng/tokencore/actions/runs/51671498898/artifacts/17803585756):
   archive digest, source commit and all 23 manifest entries verified; all
   eight nested Maven JAR/POM payload hashes independently matched.
+- The separate upstream [master CI 51672176694](https://github.com/RunlaiDeng/tokencore/actions/runs/51672176694) also completed successfully, with 334/334 tests for each Java 21 and 25 run.
+  Its [master artifact 17803351411](https://github.com/RunlaiDeng/tokencore/actions/runs/51672176694/artifacts/17803351411) was checked independently: exact source, all 23 manifest entries, all eight nested JAR/POM hashes, and corresponding source archive matched. The two Maven ZIPs were byte-identical; the Wallet uses the master artifact provenance.
 
 | Payload | SHA-256 |
 | --- | --- |
-| Outer official CI ZIP | `2b925062320949675761f3fc27029b0707bd3baac59f4ff8aeb089dd411c45ab` |
+| Outer isolated official CI ZIP | `2b925062320949675761f3fc27029b0707bd3baac59f4ff8aeb089dd411c45ab` |
+| Outer master official CI ZIP | `72a8d93d9154b7665e3566fc4dcedd6feacfd5878f4971e48cca2439d7fc76f6` |
 | Maven ZIP | `37b6c5a82c7bdf25ec820cb074851ebbc30ff62c180026f9330d5fb13da7821b` |
 | Core JAR | `cb1b5ad23f720508b52864966aaa93e7f51cf8a0655cb2d9244f993fa57b4e05` |
 | Core POM | `86221057811ec991291775d89bde20e3e9fd847f69236f3e365dd972ae397f8c` |

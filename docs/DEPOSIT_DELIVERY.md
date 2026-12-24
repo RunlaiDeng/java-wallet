@@ -2,7 +2,7 @@
 
 This branch is **3.0.0-dev**, not a release. Candidate CI rebuilds Tokencore from
 pinned source and checks that the resulting bytes exactly match the publicly
-visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51671498898)
+visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51672176694)
 for commit `d3c2b99982df927bfd11336d842e9db121ff6e03`. The Maven ZIP and each
 of its four module JAR/POM pairs are pinned before loading; only the core
 module is linked into the wallet. The optional Bitcoin, TON and Cardano
@@ -27,7 +27,7 @@ For the normal local path, run
 pinned public source and verifies the exact bytes. Then run
 `./gradlew clean check bootJar` or start Compose.
 
-Alternatively, download the exact [CI artifact](https://github.com/RunlaiDeng/tokencore/actions/runs/51671498898/artifacts/17803585756)
+Alternatively, download the exact [CI artifact](https://github.com/RunlaiDeng/tokencore/actions/runs/51672176694/artifacts/17803351411)
 and extract its
 `tokencore-3.0.0-rc.31-maven.zip` locally, and verify SHA-256
 `37b6c5a82c7bdf25ec820cb074851ebbc30ff62c180026f9330d5fb13da7821b`. Then:
