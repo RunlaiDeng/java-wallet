@@ -8,7 +8,7 @@ upstream artifact and has its own acceptance process.
 This was a separate consumer **research** candidate based on the verified
 [joint RC27 Solana/Osmosis wallet candidate](https://github.com/RunlaiDeng/java-wallet/commit/c8b06b390b2eb347df5f7c20442e11ceff823abd).
 The RC26 wallet master and every RC27 candidate branch stayed unchanged during
-that isolated test. The default development source now uses RC30. The
+that isolated test. RC30 was later promoted to default development source. The
 [RC27 official wallet tests](https://github.com/RunlaiDeng/java-wallet/actions/runs/51475388639)
 passed 240 standard and 40 real MySQL tests; this document does not count
 those results as RC28 evidence.

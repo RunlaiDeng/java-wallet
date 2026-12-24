@@ -4,7 +4,7 @@
 
 This is a source compatibility and acceptance checklist, **not** an
 implementation of the new signer. The default Wallet development source uses
-the checksum-pinned, unpublished TokenCore 3.0.0-rc.30 artifact in
+the checksum-pinned, unpublished TokenCore 3.0.0-rc.31 artifact in
 [gradle/tokencore-candidate.properties](../gradle/tokencore-candidate.properties).
 TokenCore
 [329883f](https://github.com/RunlaiDeng/tokencore/commit/329883fa9a749e648476afc8d6e8c765874d217f)
@@ -12,7 +12,7 @@ adds an independently VM-tested native BCH offline payment and network-specific
 CashAddress implementation. Its six legacy Bitcoin signing entry points
 intentionally reject BCH; the new component does not perform node discovery,
 broadcast, custody, chain confirmation, fee selection or HD/token spending.
-The guard introduced in RC27 remains in the RC30 dependency, but the dedicated typed BCH
+The guard introduced in RC27 remains in the RC31 dependency, but the dedicated typed BCH
 backend adapter has **not** been integrated into Java Wallet. The former
 BCH/BSV node-signing paths are now fail-closed; their input to a remote
 signing RPC included a private key. No evidence of actual disclosure has

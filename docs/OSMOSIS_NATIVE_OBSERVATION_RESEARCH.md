@@ -1,7 +1,7 @@
 # Osmosis native balance observation (isolated testnet research)
 
 This document records the original RC27 research baseline and its historical
-network/test evidence. The [RC30 default development source](RC30_CONSUMER_RESEARCH.md)
+network/test evidence. The [historical RC30 development source](RC30_CONSUMER_RESEARCH.md)
 preserves these defaults and routes without treating historic public-network
 checks as fresh RC30 evidence.
 

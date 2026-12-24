@@ -9,16 +9,24 @@ permissions:
 
 jobs:
   verify-ack:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21.0.13+2' # Same Temurin build as the pinned Tokencore artifact.
+      - name: Select the exact image-provided Java 21 used for Core RC31
+        shell: bash
+        run: |
+          set -euo pipefail
+          home="${JAVA_HOME_21_X64:?Missing image-provided Temurin 21}"
+          test -x "$home/bin/java"
+          test -x "$home/bin/javac"
+          actual="$("$home/bin/java" -XshowSettings:properties -version 2>&1 | awk '$1 == "java.runtime.version" { print $3 }')"
+          [[ "$actual" == '21.0.13.1+2-LTS' || "$actual" == '21.0.13.1+2' ]]
+          "$home/bin/java" -version
+          printf 'JAVA_HOME=%s\n' "$home" >> "$GITHUB_ENV"
+          printf '%s/bin\n' "$home" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@d9d69bd53b82c40a04b07db222e699e178d0a04e # v6.5.0
         with:
           validate-wrappers: true

@@ -2,15 +2,15 @@
 
 This branch is **3.0.0-dev**, not a release. Candidate CI rebuilds Tokencore from
 pinned source and checks that the resulting bytes exactly match the publicly
-visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51483222041)
-for commit `5f7dd4b948099fdd711882257c165832767ef0fe`. The Maven ZIP and each
+visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51671498898)
+for commit `d3c2b99982df927bfd11336d842e9db121ff6e03`. The Maven ZIP and each
 of its four module JAR/POM pairs are pinned before loading; only the core
 module is linked into the wallet. The optional Bitcoin, TON and Cardano
-modules are verified but not loaded. The [independently verified RC30 development consumer](RC30_CONSUMER_RESEARCH.md)
-was promoted to default source at e6b5a95 on December 24, 2026. Historical
-RC27/RC28 candidates remain separate; source promotion is not deployment
-or a stable release. Solana HD and ATA fixtures verify the SDK
-on the wallet classpath only. The [joint nonproduction observation research](JOINT_NATIVE_OBSERVATION_RESEARCH.md)
+modules are verified but not loaded. See the [RC31 compatibility scope](RC31_CONSUMER_RESEARCH.md) and the
+[historical RC30 development consumer](RC30_CONSUMER_RESEARCH.md).
+Source compatibility is not deployment or a stable release. Solana HD,
+ATA and Stellar muxed-recipient fixtures exercise the SDK on the wallet
+classpath only. The [joint nonproduction observation research](JOINT_NATIVE_OBSERVATION_RESEARCH.md)
 combines two separately disabled-by-default, read-only routes for
 [Solana native lamports](SOLANA_NATIVE_OBSERVATION_RESEARCH.md) and
 [Osmosis testnet native bank balance](OSMOSIS_NATIVE_OBSERVATION_RESEARCH.md).
@@ -20,20 +20,20 @@ broadcasts, or changes the status of a blockchain transaction.
 
 ## Candidate build
 
-Use Temurin JDK 21.0.13+2 to reproduce the complete ZIP. Other JDK builds
+Use Temurin JDK 21.0.13.1+2 to reproduce the complete ZIP. Other JDK builds
 can ship different generated Javadoc assets and produce a different archive hash.
 For the normal local path, run
 `./scripts/prepare-tokencore-candidate.sh` once; it independently rebuilds from
 pinned public source and verifies the exact bytes. Then run
 `./gradlew clean check bootJar` or start Compose.
 
-Alternatively, download the exact [CI artifact](https://github.com/RunlaiDeng/tokencore/actions/runs/51483222041/artifacts/17727150246)
+Alternatively, download the exact [CI artifact](https://github.com/RunlaiDeng/tokencore/actions/runs/51671498898/artifacts/17803585756)
 and extract its
-`tokencore-3.0.0-rc.30-maven.zip` locally, and verify SHA-256
-`c27cf55c4c1d74711b6decca9899f97563e11cfc534d311a0d455c722c2e9be7`. Then:
+`tokencore-3.0.0-rc.31-maven.zip` locally, and verify SHA-256
+`37b6c5a82c7bdf25ec820cb074851ebbc30ff62c180026f9330d5fb13da7821b`. Then:
 
 ```sh
-./gradlew -PtokencoreCandidateZip=/absolute/path/to/tokencore-3.0.0-rc.30-maven.zip clean check bootJar
+./gradlew -PtokencoreCandidateZip=/absolute/path/to/tokencore-3.0.0-rc.31-maven.zip clean check bootJar
 ```
 
 The candidate package cannot be selected by an unverified default. A local

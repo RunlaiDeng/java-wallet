@@ -124,6 +124,30 @@ class WebApiApplicationTest {
     }
 
     @Test
+    fun `Stellar SDK support never enables backend routes even with catalog and global switch present`() {
+        authenticateFixture()
+        jdbc.update("INSERT INTO token (chain_type,token_symbol) VALUES ('STELLAR','XLM_FIXTURE')")
+        val previousWithdraw = walletProperties.operations.withdrawEnabled
+        try {
+            walletProperties.operations.withdrawEnabled = true
+            val inventory = data(get(CAPABILITIES, TOKEN))
+            assertThat(inventory["liveVerification"].asString()).isEqualTo("NOT_PERFORMED")
+            assertThat(inventory["withdrawalGlobalSwitchOn"].asBoolean()).isTrue()
+            val stellar = chain(inventory, "STELLAR")
+            assertThat(stellar["catalogSymbols"].toList().map { it.asString() }).containsExactly("XLM_FIXTURE")
+            for (field in listOf("addressCreationRoute", "chainBalanceRoute", "chainTransactionHashRoute",
+                "chainFeeRecommendationRoute", "nativeWithdrawalRoute")) {
+                assertThat(stellar[field].isBoolean).isTrue()
+                assertThat(stellar[field].asBoolean()).isFalse()
+            }
+            for (field in listOf("tokenWithdrawalRoute", "nativeDepositScan", "tokenDepositScan", "watchOnlyImport"))
+                assertThat(stellar[field].asString()).isEqualTo("NONE")
+        } finally {
+            walletProperties.operations.withdrawEnabled = previousWithdraw
+        }
+    }
+
+    @Test
     fun `BCH and BSV explicitly block legacy outbound while retaining public address capability`() {
         authenticateFixture()
         jdbc.update("INSERT INTO token (chain_type,token_symbol) VALUES ('BITCOINCASH','BCH_CATALOG_FIXTURE')")

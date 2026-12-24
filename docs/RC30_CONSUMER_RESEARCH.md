@@ -1,5 +1,9 @@
 # TokenCore RC30 developer consumer acceptance
 
+Historical RC30 evidence. For later development dependency scope, see the
+[RC31 consumer research](RC31_CONSUMER_RESEARCH.md). The original RC30 tests,
+source and package digests below remain tied to RC30.
+
 The RC30 adaptation was based on the exact [RC28 joint wallet consumer](https://github.com/RunlaiDeng/java-wallet/commit/5591f2a93076cb8b9357612ece84d18786966242),
 which passed 243 standard and 40 real MySQL tests, but whose upstream
 password-rotation and record-identity defects prohibit deployment. The

@@ -31,7 +31,9 @@ independently reproduced the pin and passed 248 standard and 40 real MySQL
 tests with zero failures or skips. It keeps research observations default-disabled
 and rejects ambiguous existing HSM address selection. Source promotion is
 not a stable release, production deployment, or activation of extra chain
-operations.
+operations. The [RC31 dependency adaptation](RC31_CONSUMER_RESEARCH.md)
+retains all existing route guards and exercises the new Stellar M-address
+SDK on Wallet's classpath, not a new backend Stellar route.
 
 ## Implemented routes versus verified operation
 
@@ -47,8 +49,8 @@ operations.
 ## Acceptance before expanding support or releasing
 
 - [ ] **Exact dependency.** The current development source uses the
-  independently verified SHA-pinned, unpublished TokenCore RC30. Before
-  changing that pin or releasing, reproduce the approved upstream source
+  SHA-pinned, unpublished TokenCore RC31 on the RC31 consumer source.
+  Before changing that pin or releasing, reproduce the approved upstream source
   and exact Maven artifacts, check all checksums and the nested JAR, dependency
   graph, licensing and existing wallet linkages; independently rerun tests and
   packaged-JAR / MySQL gates. No changing the version label alone.

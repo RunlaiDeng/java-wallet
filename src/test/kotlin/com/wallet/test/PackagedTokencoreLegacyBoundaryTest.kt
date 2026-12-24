@@ -70,7 +70,7 @@ class PackagedTokencoreLegacyBoundaryTest {
         val address = BitcoinAddressCreator(network)
         val nested = SegWitBitcoinAddressCreator(network)
         assertThat(BitcoinAddressCreator::class.java.protectionDomain.codeSource.location.path)
-            .endsWith("/tokencore-3.0.0-rc.30.jar")
+            .endsWith("/tokencore-3.0.0-rc.31.jar")
         assertThat(address.fromPrivateKey(byteArrayOf(1))).isEqualTo(keyOneTestAddress)
         assertThat(address.fromPrivateKey(keyOneTestWif)).isEqualTo(keyOneTestAddress)
         assertThat(nested.fromPrivateKey(keyOneTestWif)).isEqualTo("2NAUYAHhujozruyzpsFRP63mbrdaU5wnEpN")
