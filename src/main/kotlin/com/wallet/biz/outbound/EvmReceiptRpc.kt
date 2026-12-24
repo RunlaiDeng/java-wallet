@@ -20,6 +20,23 @@ internal class EvmReceiptRpc(private val configuredUrl: String) : EvmReceiptRead
     override fun block(height: BigInteger) = read("eth_getBlockByNumber", "0x" + height.toString(16), false)
     override fun height() = read("eth_blockNumber")
 
+    internal fun finalizedBlock() = read("eth_getBlockByNumber", "finalized", false)
+
+    internal fun nativeBalanceAtHash(account: String, blockHash: String) =
+        read("eth_getBalance", EvmOutboundFields.address(account), canonicalHashTag(blockHash))
+
+    internal fun tokenBalanceAtHash(contract: String, account: String, blockHash: String): JsonNode {
+        val data = "0x70a08231" + "0".repeat(24) + EvmOutboundFields.address(account).substring(2)
+        val call = mapper.createObjectNode().put("to", EvmOutboundFields.address(contract)).put("data", data)
+        return read("eth_call", call, canonicalHashTag(blockHash))
+    }
+
+    private fun canonicalHashTag(blockHash: String): JsonNode {
+        val hash = EvmOutboundFields.hash(blockHash)
+            ?: throw EvmOutboundFields.invalid("Invalid EVM block hash")
+        return mapper.createObjectNode().put("blockHash", hash).put("requireCanonical", true)
+    }
+
     private fun read(method: String, vararg parameters: Any): JsonNode = try {
         val requestId = ++id
         val message = mapper.createObjectNode().put("jsonrpc", "2.0").put("id", requestId).put("method", method)
@@ -28,6 +45,7 @@ internal class EvmReceiptRpc(private val configuredUrl: String) : EvmReceiptRead
             when (it) {
                 is String -> params.add(it)
                 is Boolean -> params.add(it)
+                is JsonNode -> params.add(it)
                 else -> error("Unsupported parameter")
             }
         }
