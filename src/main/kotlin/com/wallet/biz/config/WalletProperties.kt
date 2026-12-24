@@ -11,7 +11,8 @@ data class WalletProperties(
     var operations: OperationsProps = OperationsProps(),
     var depositDelivery: DepositDeliveryProps = DepositDeliveryProps(),
     var bitcoin: BitcoinProps = BitcoinProps(),
-    var osmosisObservation: OsmosisObservationProps = OsmosisObservationProps()
+    var osmosisObservation: OsmosisObservationProps = OsmosisObservationProps(),
+    var solanaObservation: SolanaObservationProps = SolanaObservationProps()
 ) {
     data class BitcoinProps(var descriptorRpcUrl: String = "")
 
@@ -20,6 +21,14 @@ data class WalletProperties(
         var enabled: Boolean = false,
         var lcdUrl: String = "",
         var expectedChainId: String = ""
+    )
+
+    /** Nonproduction, read-only observations. Never selects a signer, scheduler or chain wallet. */
+    data class SolanaObservationProps(
+        var enabled: Boolean = false,
+        var cluster: String = "",
+        var rpcUrl: String = "",
+        var expectedGenesisHash: String = ""
     )
 
     data class DepositDeliveryProps(var consumerId: Long = 0) {

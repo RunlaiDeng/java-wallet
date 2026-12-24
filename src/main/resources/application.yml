@@ -54,6 +54,12 @@ wallet:
     enabled: ${WALLET_OSMOSIS_OBSERVATION_ENABLED:false}
     lcd-url: ${WALLET_OSMOSIS_OBSERVATION_LCD_URL:}
     expected-chain-id: ${WALLET_OSMOSIS_OBSERVATION_CHAIN_ID:}
+  solana-observation:
+    # Disabled; only explicit official public testing URLs or a literal local validator/fixture.
+    enabled: ${WALLET_SOLANA_OBSERVATION_ENABLED:false}
+    cluster: ${WALLET_SOLANA_OBSERVATION_CLUSTER:}
+    rpc-url: ${WALLET_SOLANA_OBSERVATION_RPC_URL:}
+    expected-genesis-hash: ${WALLET_SOLANA_OBSERVATION_GENESIS_HASH:}
   deposit-delivery:
     # Positive existing operator ID opts into explicit ACK instead of legacy push/poll.
     consumer-id: ${WALLET_DEPOSIT_CONSUMER_ID:0}

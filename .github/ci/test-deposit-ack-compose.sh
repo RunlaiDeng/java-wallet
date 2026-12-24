@@ -48,7 +48,8 @@ curl --noproxy '*' -fsS "${other[@]}" "$inventory" | jq -e '
   .code == 200 and .data.liveVerification == "NOT_PERFORMED" and
   .data.schedulerStartupSwitchOn == false and .data.withdrawalGlobalSwitchOn == false and
   (.data.chains | map(select(.chain == "BITCOIN")) | .[0] |
-      .catalogSymbols == ["BTCX"] and .nativeDepositScan == "IMPLEMENTED_NOT_SCHEDULED") and
+      .catalogSymbols == ["BTCX"] and .nativeDepositScan == "IMPLEMENTED_NOT_SCHEDULED" and
+      .osmosisNativeBalanceObservation == "NOT_APPLICABLE" and .solanaNativeBalanceObservation == "NOT_APPLICABLE") and
   (.data.chains | map(select(.chain == "ETHEREUM")) | .[0] |
       .catalogSymbols == ["COMMON","ETHX"] and .nativeDepositScan == "SCHEDULER_STAGE_DECLARED") and
   (.data.chains | map(select(.chain == "BITCOINCASH")) | .[0] |
@@ -58,11 +59,13 @@ curl --noproxy '*' -fsS "${other[@]}" "$inventory" | jq -e '
   (.data.chains | map(select(.chain == "BITCOINSV")) | .[0] |
       .bchNativePaymentAdapter == "NOT_APPLICABLE") and
   (.data.chains | map(select(.chain == "SOLANA")) | .[0] |
-      .catalogSymbols == ["SOLX"] and .addressCreationRoute == false and .nativeWithdrawalRoute == false) and
+      .catalogSymbols == ["SOLX"] and .addressCreationRoute == false and .nativeWithdrawalRoute == false and
+      .chainBalanceRoute == false and .chainTransactionHashRoute == false and .nativeDepositScan == "NONE" and
+      .solanaNativeBalanceObservation == "NONPRODUCTION_DISABLED" and .osmosisNativeBalanceObservation == "NOT_APPLICABLE") and
   (.data.chains | map(select(.chain == "COSMOS")) | .[0] |
       .addressCreationRoute == false and .nativeWithdrawalRoute == false and
       .chainBalanceRoute == false and .nativeDepositScan == "NONE" and
-      .osmosisNativeBalanceObservation == "TESTNET_DISABLED") and
+      .osmosisNativeBalanceObservation == "TESTNET_DISABLED" and .solanaNativeBalanceObservation == "NOT_APPLICABLE") and
   (.data.chains | map(select(.chain == "FUTURE_FIXTURE")) | .[0] |
       .catalogSymbols == ["COMMON"] and .nativeDepositScan == "NONE")'
 curl --noproxy '*' -fsS "${other[@]}" "$legacy" | jq -e '.code == 200 and (.data.symbol | index("ORPHAN")) != null'
@@ -70,7 +73,10 @@ curl --noproxy '*' -fsS "${other[@]}" "$legacy" | jq -e '.code == 200 and (.data
 osmo_read="$base/block_chain/v1/get_osmosis_native_balance?address=osmo176g6e3nhvauxe77xawxw7s0kedfrfnl7h6xruh"
 curl --noproxy '*' -fsS "${other[@]}" "$osmo_read" | jq -e '.code==509 and .data==""'
 [[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$osmo_read")" = 403 ]]
-echo 'MySQL 8.4: authenticated backend route inventory distinguishes undeclared routes; Osmosis testnet observation is disabled by default.'
+sol_read="$base/block_chain/v1/get_solana_native_balance?address=11111111111111111111111111111111"
+curl --noproxy '*' -fsS "${other[@]}" "$sol_read" | jq -e '.code==509 and .data==""'
+[[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$sol_read")" = 403 ]]
+echo 'MySQL 8.4: independent Solana and Osmosis nonproduction observations are both disabled by default; capability flags and restricted readers remain isolated.'
 # Case-insensitive MySQL SQL equality must not define bearer/login identity.
 # All values below are disposable synthetic operator fixtures, not live accounts.
 profile="$base/admin/get_user"
