@@ -70,6 +70,8 @@ internal class ExposureDbFixture(dir: Path) : AutoCloseable {
     fun count(table: String): Int = requireNotNull(jdbc.queryForObject("SELECT COUNT(*) FROM $table",Int::class.java))
     fun word(column: String): BigInteger = BigInteger(1,jdbc.queryForObject("SELECT $column FROM wallet_outbound_evm_exposure",ByteArray::class.java)!!)
     fun binary(column: String): String? = jdbc.queryForObject("SELECT $column FROM wallet_outbound_evm_exposure",ByteArray::class.java)?.decodeToString()
+    fun hex(column: String): String = java.util.HexFormat.of().formatHex(
+        jdbc.queryForObject("SELECT $column FROM wallet_outbound_evm_exposure",ByteArray::class.java)!!)
     override fun close() { anchor?.close() }
 }
 
@@ -112,6 +114,8 @@ class EvmExposureResearchTest {
             assertThat(f.binary("nonce_ref")).isEqualTo(LAB_NONCE.toString())
             assertThat(f.binary("account_ref")).isEqualTo(LAB_ACCOUNT)
             assertThat(f.binary("tx_to")).isEqualTo(LAB_DEST)
+            // Independent OpenSSL KECCAK-256 of an empty byte sequence.
+            assertThat(f.hex("calldata_hash")).isEqualTo("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470")
             assertThat(f.binary("token_contract")).isNull()
             assertThat(f.binary("tx_ref")).isNull()
             assertThat(f.jdbc.queryForObject("SELECT count(*) FROM wallet_outbound_evm_exposure e JOIN wallet_outbound_intent i ON e.intent_id=i.intent_id AND e.fingerprint=i.fingerprint",Int::class.java)).isEqualTo(1)
@@ -135,6 +139,8 @@ class EvmExposureResearchTest {
             assertThat(f.binary("token_contract")).isEqualTo(LAB_TOKEN)
             assertThat(f.binary("token_recipient")).isEqualTo(LAB_DEST)
             assertThat(f.binary("tx_to")).isEqualTo(LAB_TOKEN)
+            // Independent OpenSSL KECCAK-256 of the exact 68-byte synthetic transfer ABI.
+            assertThat(f.hex("calldata_hash")).isEqualTo("a4a38fc3d3f896982149c2c8e226b0b526f74174107e1ea3d20ceb2c889949b1")
             assertThat(f.count("wallet_outbound_day_hold")).isZero()
             assertThat(assertThrows<BizException> { f.engine().executeExposureFixture(scope("bad-cap"),LAB_OTHER_ACCOUNT,
                 "synthetic-wallet",plan,DailyOutboundBudget.Limit("native",LAB_VALUE,LAB_VALUE),{ LAB_NONCE },{ available(plan) },

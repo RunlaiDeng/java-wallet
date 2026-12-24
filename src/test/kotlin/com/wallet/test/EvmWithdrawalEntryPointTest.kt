@@ -208,11 +208,16 @@ class EvmWithdrawalEntryPointTest {
     fun `ordinary gateway with the isolated research database cannot even open a node in disabled mode`() {
         ExposureDbFixture(durableTemp).use { db ->
             val props=WalletProperties()
-            val rpc=mock(RpcClient::class.java)
-            val hsm=mock(HsmRequest::class.java)
+            val cache=mock(CacheService::class.java) { error("Ordinary mode must not open an exposure fixture node") }
+            val rpc=RpcClient().apply { cacheService=cache }
+            val signer=mock(HsmXService::class.java) { error("Exposure fixture must not invoke a signer") }
+            val hsm=HsmRequest().apply { hsmXService=signer }
             val gateway=EvmOutboundGateway(rpc,props,hsm,EvmDurableCoordinator(db.source,props))
             assertThrows<BizException>{gateway.open()}
-            org.mockito.Mockito.verifyNoInteractions(rpc,hsm)
+            val laboratory=exposureProps()
+            val researchGateway=EvmOutboundGateway(rpc,laboratory,hsm,db.engine(laboratory))
+            assertThrows<BizException>{researchGateway.withdrawalStatus(19,"fixture")}
+            org.mockito.Mockito.verifyNoInteractions(cache,signer)
         }
     }
 

@@ -49,6 +49,7 @@ class EvmOutboundGateway(
         val authority = EvmSpendAuthority.withdrawal(authenticatedId, key)
         val network = EvmOutboundFields.chainId(walletProperties.tokencore.ethereumChainId)
         val engine = durable ?: throw EvmOutboundFields.unavailable("Durable EVM coordinator is unavailable")
+        if (engine.exposureFixtureMode) throw EvmOutboundFields.unavailable("Exposure fixture cannot publish wallet payment status")
         return engine.status(authority, "eip155:$network")
     }
 
