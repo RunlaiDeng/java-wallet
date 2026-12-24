@@ -111,3 +111,14 @@ tasks.register('verifyAdminDepositBrowser', JavaExec) {
   maxHeapSize = '512m'
   args file('scripts/test-admin-deposit-browser.cjs').absolutePath
 }
+
+// Explicitly opt-in public testnet smoke, never part of the normal test/CI tasks.
+tasks.register('verifyOsmosisPublicObservation', JavaExec) {
+  dependsOn tasks.named('testClasses')
+  classpath = sourceSets.test.runtimeClasspath
+  mainClass = 'com.wallet.test.ui.OsmosisPublicObservationFixture'
+  maxHeapSize = '512m'
+  ['https.proxyHost', 'https.proxyPort', 'http.nonProxyHosts', 'javax.net.ssl.trustStore', 'javax.net.ssl.trustStoreType'].each { name ->
+    if (System.getProperty(name) != null) systemProperty name, System.getProperty(name)
+  }
+}

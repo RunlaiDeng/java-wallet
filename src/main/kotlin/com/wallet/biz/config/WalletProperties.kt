@@ -10,9 +10,17 @@ data class WalletProperties(
     var cors: CorsProps = CorsProps(),
     var operations: OperationsProps = OperationsProps(),
     var depositDelivery: DepositDeliveryProps = DepositDeliveryProps(),
-    var bitcoin: BitcoinProps = BitcoinProps()
+    var bitcoin: BitcoinProps = BitcoinProps(),
+    var osmosisObservation: OsmosisObservationProps = OsmosisObservationProps()
 ) {
     data class BitcoinProps(var descriptorRpcUrl: String = "")
+
+    /** Dedicated Osmosis testnet native-balance lookup; never selects a signer or wallet. */
+    data class OsmosisObservationProps(
+        var enabled: Boolean = false,
+        var lcdUrl: String = "",
+        var expectedChainId: String = ""
+    )
 
     data class DepositDeliveryProps(var consumerId: Long = 0) {
         val explicitAckEnabled: Boolean get() = consumerId > 0

@@ -49,6 +49,11 @@ wallet:
   bitcoin:
     # Explicit, wallet-scoped RPC for Bitcoin Core descriptor imports only.
     descriptor-rpc-url: ${WALLET_BITCOIN_DESCRIPTOR_RPC_URL:}
+  osmosis-observation:
+    # Disabled; only a trusted explicit osmo-test-5 public LCD or local test fixture.
+    enabled: ${WALLET_OSMOSIS_OBSERVATION_ENABLED:false}
+    lcd-url: ${WALLET_OSMOSIS_OBSERVATION_LCD_URL:}
+    expected-chain-id: ${WALLET_OSMOSIS_OBSERVATION_CHAIN_ID:}
   deposit-delivery:
     # Positive existing operator ID opts into explicit ACK instead of legacy push/poll.
     consumer-id: ${WALLET_DEPOSIT_CONSUMER_ID:0}
