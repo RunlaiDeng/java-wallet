@@ -121,6 +121,17 @@ class WebApiApplicationTest {
         assertThat(disabled.headers().firstValue("cache-control")).hasValue("no-store")
         assertThat(sol["nativeWithdrawalRoute"].asBoolean()).isFalse()
         assertThat(sol["nativeDepositScan"].asString()).isEqualTo("NONE")
+        val xrp = chain(inventory, "XRP")
+        assertThat(xrp["addressCreationRoute"].asBoolean()).isFalse()
+        assertThat(xrp["chainBalanceRoute"].asBoolean()).isFalse()
+        assertThat(xrp["nativeWithdrawalRoute"].asBoolean()).isFalse()
+        assertThat(xrp["nativeDepositScan"].asString()).isEqualTo("NONE")
+        assertThat(xrp.has("xrpNativeBalanceObservation")).describedAs("dedicated XRP observation capability").isTrue()
+        assertThat(xrp["xrpNativeBalanceObservation"].asString()).isEqualTo("TESTNET_DISABLED")
+        assertThat(btc["xrpNativeBalanceObservation"].asString()).isEqualTo("NOT_APPLICABLE")
+        val disabledXrp = get("/block_chain/v1/get_xrp_native_balance?address=rKExN7L9Qi5bu5eebADnpepFMpxCYAD9gC", TOKEN)
+        assertThat(disabledXrp.body()).contains("\"code\":509")
+        assertThat(disabledXrp.headers().firstValue("cache-control")).hasValue("no-store")
     }
 
     @Test

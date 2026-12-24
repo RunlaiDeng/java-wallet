@@ -14,7 +14,7 @@ on the wallet classpath only. The [joint nonproduction observation research](JOI
 combines two separately disabled-by-default, read-only routes for
 [Solana native lamports](SOLANA_NATIVE_OBSERVATION_RESEARCH.md) and
 [Osmosis testnet native bank balance](OSMOSIS_NATIVE_OBSERVATION_RESEARCH.md).
-Neither enables address creation, wallet, deposit or funds operations.
+Neither enables address creation, wallet, deposit or funds operations. The independent [XRPL Testnet observation](XRP_NATIVE_OBSERVATION_RESEARCH.md) similarly reads only the native AccountRoot; all wallet, payment and scanner routes are unchanged.
 The build uses no JitPack. Nothing in the deposit protocol signs,
 broadcasts, or changes the status of a blockchain transaction.
 

@@ -122,3 +122,14 @@ tasks.register('verifyOsmosisPublicObservation', JavaExec) {
     if (System.getProperty(name) != null) systemProperty name, System.getProperty(name)
   }
 }
+
+// Fixed public testnet observation, explicitly opt in; no normal/CI network requests.
+tasks.register('verifyXrpPublicObservation', JavaExec) {
+  dependsOn tasks.named('testClasses')
+  classpath = sourceSets.test.runtimeClasspath
+  mainClass = 'com.wallet.test.ui.XrpPublicObservationFixture'
+  maxHeapSize = '512m'
+  ['https.proxyHost', 'https.proxyPort', 'http.nonProxyHosts', 'javax.net.ssl.trustStore', 'javax.net.ssl.trustStoreType'].each { name ->
+    if (System.getProperty(name) != null) systemProperty name, System.getProperty(name)
+  }
+}

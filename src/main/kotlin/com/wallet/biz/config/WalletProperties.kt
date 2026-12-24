@@ -12,7 +12,8 @@ data class WalletProperties(
     var depositDelivery: DepositDeliveryProps = DepositDeliveryProps(),
     var bitcoin: BitcoinProps = BitcoinProps(),
     var osmosisObservation: OsmosisObservationProps = OsmosisObservationProps(),
-    var solanaObservation: SolanaObservationProps = SolanaObservationProps()
+    var solanaObservation: SolanaObservationProps = SolanaObservationProps(),
+    var xrpObservation: XrpObservationProps = XrpObservationProps()
 ) {
     data class BitcoinProps(var descriptorRpcUrl: String = "")
 
@@ -29,6 +30,13 @@ data class WalletProperties(
         var cluster: String = "",
         var rpcUrl: String = "",
         var expectedGenesisHash: String = ""
+    )
+
+    /** Fixed XRPL Testnet account-root observations only. */
+    data class XrpObservationProps(
+        var enabled: Boolean = false,
+        var rpcUrl: String = "",
+        var expectedNetworkId: String = ""
     )
 
     data class DepositDeliveryProps(var consumerId: Long = 0) {

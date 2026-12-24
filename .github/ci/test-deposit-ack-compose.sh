@@ -49,7 +49,8 @@ curl --noproxy '*' -fsS "${other[@]}" "$inventory" | jq -e '
   .data.schedulerStartupSwitchOn == false and .data.withdrawalGlobalSwitchOn == false and
   (.data.chains | map(select(.chain == "BITCOIN")) | .[0] |
       .catalogSymbols == ["BTCX"] and .nativeDepositScan == "IMPLEMENTED_NOT_SCHEDULED" and
-      .osmosisNativeBalanceObservation == "NOT_APPLICABLE" and .solanaNativeBalanceObservation == "NOT_APPLICABLE") and
+      .osmosisNativeBalanceObservation == "NOT_APPLICABLE" and .solanaNativeBalanceObservation == "NOT_APPLICABLE" and
+      .xrpNativeBalanceObservation == "NOT_APPLICABLE") and
   (.data.chains | map(select(.chain == "ETHEREUM")) | .[0] |
       .catalogSymbols == ["COMMON","ETHX"] and .nativeDepositScan == "SCHEDULER_STAGE_DECLARED") and
   (.data.chains | map(select(.chain == "BITCOINCASH")) | .[0] |
@@ -66,6 +67,11 @@ curl --noproxy '*' -fsS "${other[@]}" "$inventory" | jq -e '
       .addressCreationRoute == false and .nativeWithdrawalRoute == false and
       .chainBalanceRoute == false and .nativeDepositScan == "NONE" and
       .osmosisNativeBalanceObservation == "TESTNET_DISABLED" and .solanaNativeBalanceObservation == "NOT_APPLICABLE") and
+  (.data.chains | map(select(.chain == "XRP")) | .[0] |
+      .addressCreationRoute == false and .nativeWithdrawalRoute == false and
+      .chainBalanceRoute == false and .nativeDepositScan == "NONE" and
+      .xrpNativeBalanceObservation == "TESTNET_DISABLED" and
+      .osmosisNativeBalanceObservation == "NOT_APPLICABLE" and .solanaNativeBalanceObservation == "NOT_APPLICABLE") and
   (.data.chains | map(select(.chain == "FUTURE_FIXTURE")) | .[0] |
       .catalogSymbols == ["COMMON"] and .nativeDepositScan == "NONE")'
 curl --noproxy '*' -fsS "${other[@]}" "$legacy" | jq -e '.code == 200 and (.data.symbol | index("ORPHAN")) != null'
@@ -77,6 +83,10 @@ sol_read="$base/block_chain/v1/get_solana_native_balance?address=111111111111111
 curl --noproxy '*' -fsS "${other[@]}" "$sol_read" | jq -e '.code==509 and .data==""'
 [[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$sol_read")" = 403 ]]
 echo 'MySQL 8.4: independent Solana and Osmosis nonproduction observations are both disabled by default; capability flags and restricted readers remain isolated.'
+xrp_read="$base/block_chain/v1/get_xrp_native_balance?address=rKExN7L9Qi5bu5eebADnpepFMpxCYAD9gC"
+curl --noproxy '*' -fsS "${other[@]}" "$xrp_read" | jq -e '.code==509 and .data==""'
+[[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${reader[@]}" "$xrp_read")" = 403 ]]
+echo 'MySQL 8.4: XRPL Testnet research is separately disabled; capability inventory and restricted reader isolation passed.'
 # Case-insensitive MySQL SQL equality must not define bearer/login identity.
 # All values below are disposable synthetic operator fixtures, not live accounts.
 profile="$base/admin/get_user"
