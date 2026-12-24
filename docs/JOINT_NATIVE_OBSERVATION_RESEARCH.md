@@ -1,9 +1,9 @@
 # Joint Solana and Osmosis nonproduction observation research
 
 This document records the original RC27 research baseline and its historical
-network/test evidence. The separate [RC28 consumer adaptation](RC28_CONSUMER_RESEARCH.md)
+network/test evidence. The separate [RC30 consumer adaptation](RC30_CONSUMER_RESEARCH.md)
 preserves these defaults and routes without treating historic public-network
-checks as fresh RC28 evidence.
+checks as fresh RC30 evidence.
 
 This isolated integration combines two independently verified research
 commits, with the same exact unpublished TokenCore RC27 consumer

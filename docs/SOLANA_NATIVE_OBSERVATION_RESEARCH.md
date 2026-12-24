@@ -1,9 +1,9 @@
 # Solana native balance observation (nonproduction research candidate)
 
 This document records the original RC27 research baseline and its historical
-network/test evidence. The separate [RC28 consumer adaptation](RC28_CONSUMER_RESEARCH.md)
+network/test evidence. The separate [RC30 consumer adaptation](RC30_CONSUMER_RESEARCH.md)
 preserves these defaults and routes without treating historic public-network
-checks as fresh RC28 evidence.
+checks as fresh RC30 evidence.
 
 This isolated RC27 consumer research branch adds one read-only backend route.
 It does **not** turn on Solana legacy address generation, wallet custody,

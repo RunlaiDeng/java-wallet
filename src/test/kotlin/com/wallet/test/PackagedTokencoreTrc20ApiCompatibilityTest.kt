@@ -35,7 +35,7 @@ class PackagedTokencoreTrc20ApiCompatibilityTest {
             override fun decryptMainKey(password: String) = HexFormat.of().parseHex(publicFixture)
         }
         assertThat(TronTransaction::class.java.protectionDomain.codeSource.location.path)
-            .endsWith("/tokencore-3.0.0-rc.28.jar")
+            .endsWith("/tokencore-3.0.0-rc.30.jar")
         val api = ApiWrapper("127.0.0.1:1", "127.0.0.1:1", publicFixture)
         try {
             val block = ByteArray(32).apply { this[14] = 52 }

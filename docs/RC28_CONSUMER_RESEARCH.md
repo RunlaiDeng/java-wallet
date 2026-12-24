@@ -1,5 +1,10 @@
 # TokenCore RC28 isolated consumer research
 
+Historical candidate only. RC28 must not be deployed: later upstream testing
+found password-rotation and backup-record identity defects. The separate
+[RC30 research adaptation](RC30_CONSUMER_RESEARCH.md) uses a new exact
+upstream artifact and has its own acceptance process.
+
 This is a separate consumer **research** candidate based on the verified
 [joint RC27 Solana/Osmosis wallet candidate](https://github.com/RunlaiDeng/java-wallet/commit/c8b06b390b2eb347df5f7c20442e11ceff823abd).
 The RC26 wallet master and every RC27 candidate branch stay unchanged. The

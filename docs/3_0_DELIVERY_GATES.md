@@ -18,9 +18,13 @@ pin or enabling new chain routes. The subsequently combined RC27 research
 [c8b06b3](https://github.com/RunlaiDeng/java-wallet/commit/c8b06b390b2eb347df5f7c20442e11ceff823abd)
 passed [official CI](https://github.com/RunlaiDeng/java-wallet/actions/runs/51475388639)
 with 240 standard tests and 40 MySQL tests plus the compiled-JAR smoke gates.
-This [separate RC28 adaptation](RC28_CONSUMER_RESEARCH.md) keeps those
-features isolated and default-disabled; it does not replace master or imply
-additional chain routes.
+The [historical RC28 adaptation](RC28_CONSUMER_RESEARCH.md) passed
+[official wallet CI](https://github.com/RunlaiDeng/java-wallet/actions/runs/51478362947)
+(243 standard and 40 real MySQL tests), but its upstream key lifecycle
+defects make it unsuitable for deployment. This [isolated RC30 consumer
+adaptation](RC30_CONSUMER_RESEARCH.md) keeps the research observations
+default-disabled and rejects ambiguous existing HSM address selection;
+it does not replace master or imply additional chain routes.
 
 ## Implemented routes versus verified operation
 

@@ -31,6 +31,7 @@ import java.math.BigInteger
 class HsmXServiceImpl : HsmXService {
 
 
+    @Synchronized
     override fun deriveWallets(chainTypes: List<String>): List<AddressVo> {
         requireEnabled()
         WalletAddressPolicy.requireBatch(chainTypes.size)
@@ -150,6 +151,7 @@ class HsmXServiceImpl : HsmXService {
         )
     }
 
+    @Synchronized
     override fun importWallet(importWalletPo: ImportWalletPo): AddressVo {
         requireEnabled()
         WalletAddressPolicy.requireLegacyChain(importWalletPo.chain)
@@ -204,27 +206,35 @@ class HsmXServiceImpl : HsmXService {
             name,
             ""
         )
-        val wallet = when (importWalletPo.type) {
-            KeyType.PRIVATE -> {
-                metadata.source = Metadata.FROM_PRIVATE
-                WalletManager.importWalletFromPrivateKey(
-                    metadata,
-                    importWalletPo.key,
-                    keyStoreProperties.password,
-                    true
-                )
+        val overwrite = allowImportOverwrite(metadata, importWalletPo, path)
+        val wallet = try {
+            when (importWalletPo.type) {
+                KeyType.PRIVATE -> {
+                    metadata.source = Metadata.FROM_PRIVATE
+                    WalletManager.importWalletFromPrivateKey(
+                        metadata,
+                        importWalletPo.key,
+                        keyStoreProperties.password,
+                        overwrite
+                    )
+                }
+                KeyType.MNEMONIC -> {
+                    metadata.source = Metadata.FROM_MNEMONIC
+                    WalletManager.importWalletFromMnemonic(
+                        metadata,
+                        importWalletPo.key,
+                        path,
+                        keyStoreProperties.password,
+                        overwrite
+                    )
+                }
+                else -> throw BizException(ErrorCode.NO_THIS_TYPE)
             }
-            KeyType.MNEMONIC -> {
-                metadata.source = Metadata.FROM_MNEMONIC
-                WalletManager.importWalletFromMnemonic(
-                    metadata,
-                    importWalletPo.key,
-                    path,
-                    keyStoreProperties.password,
-                    true
-                )
+        } catch (failure: TokenException) {
+            if (!overwrite && failure.message == Messages.WALLET_EXISTS) {
+                throw ambiguousWalletAddress()
             }
-            else -> throw BizException(ErrorCode.NO_THIS_TYPE)
+            throw failure
         }
         val addressVo = AddressVo()
         addressVo.address = wallet.address
@@ -242,6 +252,7 @@ class HsmXServiceImpl : HsmXService {
         }
     }
 
+    @Synchronized
     override fun flushWalletToIdentity() {
         val keymap = WalletManager.getKeyMap()
         val identityWallets = identity.wallets.associateBy { it.id }
@@ -253,6 +264,7 @@ class HsmXServiceImpl : HsmXService {
         }
     }
 
+    @Synchronized
     override fun removeUselessWallet(useWalletMap: Map<String, String>) {
         WalletManager.scanWallets()
         flushWalletToIdentity()
@@ -277,9 +289,54 @@ class HsmXServiceImpl : HsmXService {
         }
     }
 
-    override fun getWalletByAddress(type:String,address:String): String {
-        val wallet=WalletManager.findWalletByAddress(type,address)
-        return wallet.id
+    @Synchronized
+    override fun getWalletByAddress(type: String, address: String): String {
+        return uniqueWalletId(type, address) ?: throw BizException(ErrorCode.ADDRESS_NOT_FOUND)
+    }
+
+    private fun ambiguousWalletAddress() = BizException(
+        ErrorCode.ERROR_PARAM.code,
+        "Multiple wallet records may match this chain and address; identify the wallet by record ID"
+    )
+
+    // Historical backups may legitimately have the same address under distinct
+    // IDs. A first-match lookup must not silently select one record for an
+    // address-keyed operation. Preserve the exact legacy chain/address match.
+    private fun uniqueWalletId(chain: String, address: String): String? {
+        if (address.isBlank()) return null
+        val matches = WalletManager.getKeyMap().entries.asSequence()
+            .filter { it.value.metadata?.chainType == chain && it.value.address == address }
+            .take(2).toList()
+        if (matches.size > 1 || matches.any { it.key != it.value.id }) throw ambiguousWalletAddress()
+        return matches.singleOrNull()?.key
+    }
+
+    private fun allowImportOverwrite(metadata: Metadata, request: ImportWalletPo, path: String): Boolean {
+        // Leave the ordinary single-record import and overwrite contract alone.
+        // Only do the extra derivation when this chain has ambiguous backups.
+        val seen = HashSet<String>()
+        val ambiguous = WalletManager.getKeyMap().values.any { stored ->
+            val address = stored.address
+            stored.metadata?.chainType == metadata.chainType && !address.isNullOrBlank() && !seen.add(address)
+        }
+        if (!ambiguous) return true
+        // Use Core's read-only existing-key lookup, with the same import
+        // metadata/path. Its chosen ID is not trusted; only its matching
+        // address is used to check uniqueness. Where a preflight cannot
+        // resolve an address, allowing only a NEW record is the safe fallback.
+        val candidate = try {
+            when (request.type) {
+                KeyType.PRIVATE -> WalletManager.findWalletByPrivateKey(metadata.chainType, metadata.network,
+                    request.key, metadata.segWit)
+                KeyType.MNEMONIC -> WalletManager.findWalletByMnemonic(metadata.chainType, metadata.network,
+                    request.key, path, metadata.segWit)
+                else -> null
+            }
+        } catch (_: TokenException) {
+            null
+        }
+        val address = candidate?.address ?: return false
+        return uniqueWalletId(metadata.chainType, address) != null
     }
 
     companion object {
