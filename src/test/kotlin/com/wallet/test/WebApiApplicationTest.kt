@@ -121,6 +121,17 @@ class WebApiApplicationTest {
         assertThat(disabled.headers().firstValue("cache-control")).hasValue("no-store")
         assertThat(sol["nativeWithdrawalRoute"].asBoolean()).isFalse()
         assertThat(sol["nativeDepositScan"].asString()).isEqualTo("NONE")
+        val fil = chain(inventory, "FILECOIN")
+        assertThat(fil["addressCreationRoute"].asBoolean()).isTrue()
+        assertThat(fil["chainBalanceRoute"].asBoolean()).isFalse()
+        assertThat(fil["nativeWithdrawalRoute"].asBoolean()).isFalse()
+        assertThat(fil["nativeDepositScan"].asString()).isEqualTo("NONE")
+        assertThat(fil.has("filecoinNativeBalanceObservation")).describedAs("dedicated Filecoin observation capability").isTrue()
+        assertThat(fil["filecoinNativeBalanceObservation"].asString()).isEqualTo("CALIBRATION_DISABLED")
+        assertThat(btc["filecoinNativeBalanceObservation"].asString()).isEqualTo("NOT_APPLICABLE")
+        val disabledFil = get("/block_chain/v1/get_filecoin_native_balance?address=t1zvooz4awlkzml2vgaivkmdtb3pfqcjxdgiavsfq", TOKEN)
+        assertThat(disabledFil.body()).contains("\"code\":509")
+        assertThat(disabledFil.headers().firstValue("cache-control")).hasValue("no-store")
     }
 
     @Test

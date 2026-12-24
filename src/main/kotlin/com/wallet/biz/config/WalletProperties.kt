@@ -12,7 +12,8 @@ data class WalletProperties(
     var depositDelivery: DepositDeliveryProps = DepositDeliveryProps(),
     var bitcoin: BitcoinProps = BitcoinProps(),
     var osmosisObservation: OsmosisObservationProps = OsmosisObservationProps(),
-    var solanaObservation: SolanaObservationProps = SolanaObservationProps()
+    var solanaObservation: SolanaObservationProps = SolanaObservationProps(),
+    var filecoinObservation: FilecoinObservationProps = FilecoinObservationProps()
 ) {
     data class BitcoinProps(var descriptorRpcUrl: String = "")
 
@@ -29,6 +30,14 @@ data class WalletProperties(
         var cluster: String = "",
         var rpcUrl: String = "",
         var expectedGenesisHash: String = ""
+    )
+
+    /** Fixed Calibration native actor balance research; no wallet or payment access. */
+    data class FilecoinObservationProps(
+        var enabled: Boolean = false,
+        var rpcUrl: String = "",
+        var expectedNetworkName: String = "",
+        var expectedChainId: String = ""
     )
 
     data class DepositDeliveryProps(var consumerId: Long = 0) {

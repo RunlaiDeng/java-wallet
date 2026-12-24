@@ -2,6 +2,7 @@ package com.wallet.biz.token
 
 import com.wallet.biz.config.WalletAddressPolicy
 import com.wallet.biz.config.WalletProperties
+import com.wallet.biz.observation.FilecoinNativeObservation
 import com.wallet.biz.observation.OsmosisNativeObservation
 import com.wallet.biz.observation.SolanaNativeObservation
 import org.consenlabs.tokencore.wallet.model.ChainType
@@ -15,6 +16,7 @@ class WalletRouteInventory(
     private val wallet: WalletProperties,
     private val osmosisObservation: OsmosisNativeObservation,
     private val solanaObservation: SolanaNativeObservation,
+    private val filecoinObservation: FilecoinNativeObservation,
     @Value("\${wallet.scheduler.enabled:false}") private val schedulerStartupSwitchOn: Boolean
 ) {
     fun snapshot(): CapabilitySnapshot {
@@ -35,6 +37,9 @@ class WalletRouteInventory(
                 // This dedicated nonproduction route does not change the legacy balance API.
                 solanaNativeBalanceObservation = if (chain == ChainType.SOLANA) solanaObservation.capability()
                     else SolanaNativeObservation.Capability.NOT_APPLICABLE,
+                // Calibration actor balance research, not generic Filecoin custody.
+                filecoinNativeBalanceObservation = if (chain == ChainType.FILECOIN) filecoinObservation.capability()
+                    else FilecoinNativeObservation.Capability.NOT_APPLICABLE,
                 nativeWithdrawalRoute = chain in nativeWithdrawalRoutes,
                 // This is an inventory of the backend implementation, not an
                 // SDK feature flag. A future SDK pin alone cannot enable it.
@@ -90,6 +95,7 @@ class WalletRouteInventory(
         val chainFeeRecommendationRoute: Boolean,
         val osmosisNativeBalanceObservation: OsmosisNativeObservation.Capability,
         val solanaNativeBalanceObservation: SolanaNativeObservation.Capability,
+        val filecoinNativeBalanceObservation: FilecoinNativeObservation.Capability,
         val nativeWithdrawalRoute: Boolean,
         val bchNativePaymentAdapter: BchNativePaymentAdapter,
         val tokenWithdrawalRoute: TokenWithdrawalRoute,

@@ -14,7 +14,7 @@ on the wallet classpath only. The [joint nonproduction observation research](JOI
 combines two separately disabled-by-default, read-only routes for
 [Solana native lamports](SOLANA_NATIVE_OBSERVATION_RESEARCH.md) and
 [Osmosis testnet native bank balance](OSMOSIS_NATIVE_OBSERVATION_RESEARCH.md).
-Neither enables address creation, wallet, deposit or funds operations.
+Neither enables address creation, wallet, deposit or funds operations. The isolated [Filecoin Calibration observation](FILECOIN_NATIVE_OBSERVATION_RESEARCH.md) likewise adds only a separately default-disabled actor-balance research route; legacy Filecoin address creation and all generic payment routes remain unchanged.
 The build uses no JitPack. Nothing in the deposit protocol signs,
 broadcasts, or changes the status of a blockchain transaction.
 

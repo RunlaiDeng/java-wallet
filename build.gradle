@@ -122,3 +122,15 @@ tasks.register('verifyOsmosisPublicObservation', JavaExec) {
     if (System.getProperty(name) != null) systemProperty name, System.getProperty(name)
   }
 }
+
+// Explicit opt-in public Calibration smoke for one keyless synthetic address.
+// Never invoked by ordinary test/check/CI or any server startup.
+tasks.register('verifyFilecoinPublicObservation', JavaExec) {
+  dependsOn tasks.named('testClasses')
+  classpath = sourceSets.test.runtimeClasspath
+  mainClass = 'com.wallet.test.ui.FilecoinPublicObservationFixture'
+  maxHeapSize = '512m'
+  ['https.proxyHost', 'https.proxyPort', 'http.nonProxyHosts', 'javax.net.ssl.trustStore', 'javax.net.ssl.trustStoreType'].each { name ->
+    if (System.getProperty(name) != null) systemProperty name, System.getProperty(name)
+  }
+}

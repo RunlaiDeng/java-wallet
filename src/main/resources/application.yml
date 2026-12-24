@@ -60,6 +60,12 @@ wallet:
     cluster: ${WALLET_SOLANA_OBSERVATION_CLUSTER:}
     rpc-url: ${WALLET_SOLANA_OBSERVATION_RPC_URL:}
     expected-genesis-hash: ${WALLET_SOLANA_OBSERVATION_GENESIS_HASH:}
+  filecoin-observation:
+    # Disabled; only explicit fixed Calibration public RPC or literal loopback fixture.
+    enabled: ${WALLET_FILECOIN_OBSERVATION_ENABLED:false}
+    rpc-url: ${WALLET_FILECOIN_OBSERVATION_RPC_URL:}
+    expected-network-name: ${WALLET_FILECOIN_OBSERVATION_NETWORK:}
+    expected-chain-id: ${WALLET_FILECOIN_OBSERVATION_CHAIN_ID:}
   deposit-delivery:
     # Positive existing operator ID opts into explicit ACK instead of legacy push/poll.
     consumer-id: ${WALLET_DEPOSIT_CONSUMER_ID:0}
