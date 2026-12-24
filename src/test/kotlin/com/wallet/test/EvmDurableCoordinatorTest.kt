@@ -13,6 +13,10 @@ import java.math.BigInteger
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -60,13 +64,58 @@ class EvmDurableCoordinatorTest {
         DurableFixture(temp).use { db ->
             val authority = EvmSpendAuthority.withdrawal(11, "preflight-race")
             val replay = db.engine().execute(authority, NETWORK, ACCOUNT, listOf("2"), null,
-                { error("Replay must not read a fresh nonce") }, { error("Replay must not sign") }, {},
+                { 7.toBigInteger() }, { error("The outer preflight worker must not sign") }, {},
                 { error("Replay must not submit") }, preflight = {
                     assertThat(execute(db.engine(), authority, "2", 7)).isEqualTo(EvmSubmission(digest, false))
                     throw BizException(512, "The preceding submission used the balance")
                 })
             assertThat(replay).isEqualTo(EvmSubmission(digest, true))
             assertThat(db.jdbc.queryForObject("SELECT COUNT(*) FROM wallet_outbound_intent", Int::class.java)).isEqualTo(1)
+        }
+    }
+
+
+
+    @Test
+    fun `a matching acknowledgment during a successful same-key precheck also replays without a second signer`() {
+        DurableFixture(temp).use { db ->
+            val authority = EvmSpendAuthority.withdrawal(11,"precheck-success-race")
+            val receipt = db.engine().execute(authority, NETWORK, ACCOUNT, listOf("2"), null,
+                { 7.toBigInteger() }, { error("Outer same-key attempt must not sign") }, {},
+                { error("Outer same-key attempt must not submit") }, preflight = {
+                    assertThat(execute(db.engine(), authority, "2", 7)).isEqualTo(EvmSubmission(digest, false))
+                })
+            assertThat(receipt).isEqualTo(EvmSubmission(digest,true))
+            assertThat(db.jdbc.queryForObject("SELECT COUNT(*) FROM wallet_outbound_intent", Int::class.java)).isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `failed same-key precheck cannot cancel a signer that has already claimed the immutable intent`() {
+        DurableFixture(temp).use { db ->
+            val authority = EvmSpendAuthority.withdrawal(11, "same-key-advanced")
+            val limit = DailyOutboundBudget.Limit("native", BigInteger.TWO, BigInteger.TWO)
+            val outer = assertThrows<BizException> {
+                db.engine().execute(authority, NETWORK, ACCOUNT, listOf("2"), limit,
+                    { 7.toBigInteger() }, { error("Outer failed check must never sign") }, {},
+                    { error("Outer failed check must never submit") }, preflight = {
+                        assertThrows<IOException> {
+                            execute(db.engine(), authority, "2", 7, limit, signingCrash = true)
+                        }
+                        throw BizException(512, "Fresh synthetic balance is insufficient")
+                    })
+            }
+            assertThat(outer.message).contains("unresolved")
+            assertThat(db.engine().status(authority, NETWORK)?.phase).isEqualTo("SIGNING")
+            val intent = db.jdbc.queryForObject("SELECT intent_id FROM wallet_outbound_intent", String::class.java)
+            assertThat(db.jdbc.queryForObject("SELECT active_intent_id FROM wallet_outbound_evm_lane", String::class.java))
+                .isEqualTo(intent)
+            assertThat(db.jdbc.queryForObject("SELECT released FROM wallet_outbound_day_hold", Boolean::class.java)).isFalse()
+            assertThat(BigInteger(1, db.jdbc.queryForObject("SELECT used_amount FROM wallet_outbound_day_budget", ByteArray::class.java)!!))
+                .isEqualTo(BigInteger.TWO)
+            assertThrows<BizException> {
+                execute(db.engine(), EvmSpendAuthority.queue(9, EvmSpendAuthority.QueueKind.FUND_FEES), "2", 7, noSigner = true)
+            }
         }
     }
 
@@ -116,6 +165,140 @@ class EvmDurableCoordinatorTest {
             assertThat(assertThrows<BizException> { execute(db.engine(), fee, "2", 7, noSigner = true) }.message)
                 .contains("durable floor")
             assertThat(execute(db.engine(), fee, "2", 8).replay).isFalse()
+        }
+    }
+
+
+    @Test
+    fun `a competing acknowledged intent cannot pass while another amount precheck is in progress`() {
+        DurableFixture(temp).use { db ->
+            val available = AtomicInteger(10)
+            val nextNonce = AtomicInteger(7)
+            val signed = AtomicInteger(0)
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val first = EvmSpendAuthority.withdrawal(20, "slow-precheck")
+            val competing = EvmSpendAuthority.queue(21, EvmSpendAuthority.QueueKind.FUND_FEES)
+            fun request(authority: EvmSpendAuthority, pause: Boolean) = db.engine().execute(
+                authority, NETWORK, ACCOUNT, listOf("fixture-cost-7"), null,
+                { nextNonce.get().toBigInteger() },
+                { signed.incrementAndGet(); EvmSignedEnvelope.Validated("fixture-no-signature", digest) },
+                {}, {
+                    available.addAndGet(-7)
+                    nextNonce.incrementAndGet()
+                }, preflight = {
+                    val observed = available.get()
+                    if (pause) {
+                        entered.countDown()
+                        check(release.await(15, TimeUnit.SECONDS))
+                    }
+                    if (observed < 7) throw BizException(512, "Fixture synthetic balance is insufficient")
+                }
+            )
+            val pool = Executors.newSingleThreadExecutor()
+            try {
+                val slow = pool.submit(Callable { request(first, true) })
+                check(entered.await(15, TimeUnit.SECONDS))
+                val outcome = try { runCatching { request(competing, false) } }
+                    finally { release.countDown() }
+                assertThat(slow.get(20, TimeUnit.SECONDS)).isEqualTo(EvmSubmission(digest, false))
+                assertThat(outcome.exceptionOrNull())
+                    .withFailMessage("Competing payout passed while a precheck was paused: signed=%s balance=%s",
+                        signed.get(), available.get()).isInstanceOf(BizException::class.java)
+                assertThat(signed.get()).isEqualTo(1)
+                assertThat(available.get()).isEqualTo(3)
+                val failure = assertThrows<BizException> { request(competing, false) }
+                assertThat(failure.code).isEqualTo(512)
+                assertThat(signed.get()).isEqualTo(1)
+                assertThat(db.engine().status(competing, NETWORK)?.phase).isEqualTo("CANCELLED_PRE_SIGN")
+                assertThat(db.jdbc.queryForObject("SELECT active_intent_id FROM wallet_outbound_evm_lane", String::class.java)).isNull()
+                assertThat(db.jdbc.queryForObject("SELECT floor_nonce FROM wallet_outbound_evm_lane", ByteArray::class.java)!!.decodeToString())
+                    .isEqualTo("8")
+            } finally {
+                release.countDown()
+                pool.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun `canceling an EVM reservation releases only its own lane nonce and budget and preserves the floor`() {
+        DurableFixture(temp).use { db ->
+            execute(db.engine(), EvmSpendAuthority.withdrawal(1, "previous"), "2", 7)
+            val ledger = db.ledger()
+            val fp = "77".repeat(32)
+            val limit = DailyOutboundBudget.Limit("native", BigInteger.TWO, BigInteger.TWO)
+            val first = ledger.open("operator:1", NETWORK, "candidate", OutboundLedger.Purpose.WITHDRAW, fp)
+            val resource = OutboundLedger.Resource.EvmNonce(NETWORK, ACCOUNT, 8.toBigInteger())
+            ledger.reserveEvm(first.id, resource, limit)
+            assertThat(db.jdbc.queryForObject("SELECT active_intent_id FROM wallet_outbound_evm_lane", String::class.java))
+                .isEqualTo(first.id)
+            assertThat(ledger.cancelBeforeSigning(first.id).phase).isEqualTo(OutboundLedger.Phase.CANCELLED_PRE_SIGN)
+            assertThat(db.jdbc.queryForObject("SELECT active_intent_id FROM wallet_outbound_evm_lane", String::class.java)).isNull()
+            assertThat(db.jdbc.queryForObject("SELECT floor_nonce FROM wallet_outbound_evm_lane", ByteArray::class.java)!!.decodeToString())
+                .isEqualTo("8")
+            assertThat(db.jdbc.queryForObject("SELECT COUNT(*) FROM wallet_outbound_reservation WHERE intent_id=?", Int::class.java, first.id)).isZero()
+            assertThat(db.jdbc.queryForObject("SELECT released FROM wallet_outbound_day_hold WHERE intent_id=?", Boolean::class.java, first.id)).isTrue()
+            assertThat(BigInteger(1,db.jdbc.queryForObject("SELECT used_amount FROM wallet_outbound_day_budget",ByteArray::class.java)!!)).isZero()
+            val later = ledger.open("operator:2", NETWORK, "later", OutboundLedger.Purpose.WITHDRAW, fp)
+            ledger.reserveEvm(later.id, resource, limit)
+            ledger.cancelBeforeSigning(first.id) // stale cancellation may not clear the newer lane
+            assertThat(db.jdbc.queryForObject("SELECT active_intent_id FROM wallet_outbound_evm_lane", String::class.java)).isEqualTo(later.id)
+            assertThat(ledger.beginSigning(later.id)).isTrue()
+            assertThrows<OutboundLedger.Conflict> { ledger.cancelBeforeSigning(later.id) }
+            assertThat(db.jdbc.queryForObject("SELECT active_intent_id FROM wallet_outbound_evm_lane", String::class.java)).isEqualTo(later.id)
+            ledger.recordSigned(later.id,digest)
+            assertThat(ledger.beginSubmission(later.id)).isTrue()
+            ledger.markUnknown(later.id)
+            assertThrows<OutboundLedger.Conflict> { ledger.cancelBeforeSigning(later.id) }
+            assertThat(db.jdbc.queryForObject("SELECT active_intent_id FROM wallet_outbound_evm_lane", String::class.java)).isEqualTo(later.id)
+            assertThat(BigInteger(1,db.jdbc.queryForObject("SELECT used_amount FROM wallet_outbound_day_budget",ByteArray::class.java)!!)).isEqualTo(BigInteger.TWO)
+        }
+    }
+
+    @Test
+    fun `crash during precheck holds lane until same immutable intent is checked again`() {
+        DurableFixture(temp).use { db ->
+            val authority = EvmSpendAuthority.withdrawal(19, "preflight-crash")
+            val other = EvmSpendAuthority.queue(8, EvmSpendAuthority.QueueKind.FUND_FEES)
+            if (db.mysql) {
+                val barrier = Files.createDirectory(temp.resolve("preflight-crash"))
+                val worker = fork("preflight-crash", "7", barrier, "crash")
+                try {
+                    val expiry = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+                    while (!Files.exists(barrier.resolve("preflight.ready"))) {
+                        check(worker.isAlive && System.nanoTime() < expiry) { "Worker must reach preflight barrier" }
+                        Thread.sleep(15)
+                    }
+                    assertThat(db.engine().status(authority, NETWORK)?.phase).isEqualTo("RESERVED")
+                } finally {
+                    worker.destroyForcibly()
+                    check(worker.waitFor(15, TimeUnit.SECONDS))
+                }
+                assertThat(read(fork("different-after-preflight-crash", "7"))).contains("BLOCKED").doesNotContain("SIGN","WRITE")
+                assertThat(read(fork("resume-preflight", "7"))).contains("PRECHECK","BLOCKED").doesNotContain("SIGN","WRITE")
+                assertThat(db.engine().status(authority, NETWORK)?.phase).isEqualTo("CANCELLED_PRE_SIGN")
+                assertThat(db.jdbc.queryForObject("SELECT active_intent_id FROM wallet_outbound_evm_lane", String::class.java)).isNull()
+                assertThat(read(fork("different-after-preflight-crash", "7"))).contains("SIGN","WRITE","NEW")
+            } else {
+                // An Error models loss of the worker stack before an Exception cleanup can execute.
+                // Separate H2 sessions reopen the real persisted ledger; no signer can run.
+                assertThrows<AssertionError> {
+                    db.engine().execute(authority, NETWORK, ACCOUNT, listOf("2"), null, { 7.toBigInteger() },
+                        { error("No signing during simulated process loss") }, {}, { error("No submission") },
+                        preflight = { throw AssertionError("fixture worker exits") })
+                }
+                assertThat(db.engine().status(authority, NETWORK)?.phase).isEqualTo("RESERVED")
+                assertThrows<BizException> { execute(db.engine(), other, "2", 7, noSigner = true) }
+                assertThrows<BizException> {
+                    db.engine().execute(authority, NETWORK, ACCOUNT, listOf("2"), null, { 7.toBigInteger() },
+                        { error("No signing after failed precheck") }, {}, { error("No submission") },
+                        preflight = { throw BizException(512, "Fresh fixture balance is insufficient") })
+                }
+                assertThat(db.engine().status(authority, NETWORK)?.phase).isEqualTo("CANCELLED_PRE_SIGN")
+                assertThat(db.jdbc.queryForObject("SELECT active_intent_id FROM wallet_outbound_evm_lane", String::class.java)).isNull()
+                assertThat(execute(db.engine(), other, "2", 7)).isEqualTo(EvmSubmission(digest,false))
+            }
         }
     }
 
@@ -266,9 +449,11 @@ object EvmDurableFixtureWorker {
             "same" -> EvmSpendAuthority.withdrawal(19, "fork-key")
             "unknown" -> EvmSpendAuthority.withdrawal(19, "unknown-fork")
             "after-restart" -> EvmSpendAuthority.queue(7, EvmSpendAuthority.QueueKind.FUND_FEES)
+            "preflight-crash", "resume-preflight" -> EvmSpendAuthority.withdrawal(19, "preflight-crash")
+            "different-after-preflight-crash" -> EvmSpendAuthority.queue(8, EvmSpendAuthority.QueueKind.FUND_FEES)
             else -> error("unsupported fixture")
         }
-        if (args.size == 4) {
+        if (args.size == 4 && action != "preflight-crash") {
             val directory = Path.of(args[2])
             check(args[3] in setOf("first", "second") && directory.fileName.toString() == "fork-race")
             Files.createFile(directory.resolve("${args[3]}.ready"))
@@ -286,6 +471,19 @@ object EvmDurableFixtureWorker {
                 println("WRITE")
                 Thread.sleep(300)
                 if (action == "unknown") throw IOException("fixture response is intentionally not known")
+            }, preflight = {
+                if (action == "preflight-crash") {
+                    check(args.size == 4 && args[3] == "crash")
+                    val dir = Path.of(args[2])
+                    check(dir.fileName.toString() == "preflight-crash")
+                    Files.createFile(dir.resolve("preflight.ready"))
+                    Thread.sleep(30_000)
+                    error("Parent must stop the fixture process before any signer substitute")
+                }
+                if (action == "resume-preflight") {
+                    println("PRECHECK")
+                    throw BizException(512, "Fresh fixture balance is insufficient")
+                }
             })
             println(if (receipt.replay) "REPLAY" else "NEW")
         } catch (_: BizException) {

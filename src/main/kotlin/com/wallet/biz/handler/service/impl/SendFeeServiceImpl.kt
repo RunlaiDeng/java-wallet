@@ -61,7 +61,10 @@ class SendFeeServiceImpl : SendFeeService{
                     EvmWithdrawalBudget.requireNative(amount, ethUtils.getBalanceWei(network.rpc, source.address), gasPrice, 21000L)
                     val result = evmOutbound.submit(
                         network, source.address, source.walletCode, row.address, amount, gasPrice, 21000L, null,
-                        evmOutbound.queueAuthority(row.id, EvmSpendAuthority.QueueKind.FUND_FEES)
+                        evmOutbound.queueAuthority(row.id, EvmSpendAuthority.QueueKind.FUND_FEES),
+                        preflight = {
+                            EvmWithdrawalBudget.requireNative(amount, ethUtils.getBalanceWei(network.rpc, source.address), gasPrice, 21000L)
+                        }
                     )
                     if (!result.replay) walletXService.saveWithReocord(amount, result.hash, row.address, source.address, WithType.SEND_FEE, ChainType.ETHEREUM, "")
                 }

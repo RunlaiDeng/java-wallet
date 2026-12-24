@@ -240,7 +240,10 @@ class CollectServiceImpl : CollectService{
             EvmWithdrawalBudget.requireNative(amount, balance, gasPrice, gasLimit)
             val result = evmOutbound.submit(
                 network, row.address, source.walletCode, destination, amount, gasPrice, gasLimit, null,
-                evmOutbound.queueAuthority(row.id, EvmSpendAuthority.QueueKind.SWEEP_NATIVE)
+                evmOutbound.queueAuthority(row.id, EvmSpendAuthority.QueueKind.SWEEP_NATIVE),
+                preflight = {
+                    EvmWithdrawalBudget.requireNative(amount, ethUtils.getBalanceWei(network.rpc, row.address), gasPrice, gasLimit)
+                }
             )
             waitCollectService.clearByBean(row)
             if (!result.replay) walletXservice.saveWithReocord(amount, result.hash, destination, row.address, WithType.COLLECT, ChainType.ETHEREUM, "")
@@ -272,7 +275,12 @@ class CollectServiceImpl : CollectService{
                 val result = evmOutbound.submit(
                     network, row.address, source.walletCode, contract, BigDecimal.ZERO, gasPrice, gasLimit,
                     ethUtils.createContractTransferData(units, destination),
-                    evmOutbound.queueAuthority(row.id, EvmSpendAuthority.QueueKind.SWEEP_TOKEN)
+                    evmOutbound.queueAuthority(row.id, EvmSpendAuthority.QueueKind.SWEEP_TOKEN),
+                    preflight = {
+                        val freshToken = ethUtils.getWithdrawalTokenBalance(network.rpc, contract, row.address)
+                        val freshNative = ethUtils.getBalanceWei(network.rpc, row.address)
+                        EvmWithdrawalBudget.requireTokenBalances(units, freshToken, freshNative, gasPrice, gasLimit)
+                    }
                 )
                 waitCollectService.clearByBean(row)
                 if (!result.replay) walletXservice.saveWithReocord(amount, result.hash, destination, row.address, WithType.COLLECT, ChainType.ETHEREUM, token.tokenSymbol)

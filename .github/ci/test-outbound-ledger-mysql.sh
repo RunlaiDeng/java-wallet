@@ -22,6 +22,6 @@ GRANT ALL PRIVILEGES ON \`${schema}\`.* TO 'wallet'@'%';
 SQL
 done
 WALLET_LEDGER_FIXTURE_PASSWORD="$(sed -n 's/^DB_PASSWORD=//p' "$test_env")" \
-  ./gradlew --no-daemon --rerun-tasks -PwalletMysqlLedgerReport test --tests com.wallet.test.OutboundLedgerTest --tests com.wallet.test.EvmDurableCoordinatorTest --tests com.wallet.test.EvmReceiptObservationTest --tests com.wallet.test.TronSubmissionJournalTest
-echo 'Real MySQL: durable EVM independent JVM contention, restart, exact limits, acknowledgment, receipt anchors, reorg evidence and unknown-outcome holds passed.'
+  ./gradlew --no-daemon --rerun-tasks -PwalletMysqlLedgerReport test --tests com.wallet.test.OutboundLedgerTest --tests com.wallet.test.EvmDurableCoordinatorTest --tests com.wallet.test.EvmWithdrawalEntryPointTest --tests com.wallet.test.EvmReceiptObservationTest --tests com.wallet.test.TronSubmissionJournalTest
+echo 'Real MySQL: durable EVM independent JVM contention, pre-sign crash recovery, all five service balance rechecks, restart, exact limits, acknowledgment, receipt anchors, reorg evidence and unknown-outcome holds passed.'
 echo 'Real MySQL: TRON acknowledgement transaction, uncertainty and shared sender hold passed.'

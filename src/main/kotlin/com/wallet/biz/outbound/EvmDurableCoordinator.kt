@@ -95,20 +95,55 @@ class EvmDurableCoordinator(
         fun prior() = ledger.findExact(authority.actor, network, authority.key, authority.purpose, fingerprint)
         try {
             prior()?.let { replay(it)?.let { existing -> return existing } }
-            try {
-                preflight()
-            } catch (failure: Exception) {
-                // A competing same-key attempt may have been accepted while the balance was read.
-                // If it's still not acknowledged, propagate the failure without opening another request.
-                prior()?.let { replay(it)?.let { existing -> return existing } }
-                throw failure
-            }
             val request = ledger.open(authority.actor, network, authority.key, authority.purpose, fingerprint)
             replay(request)?.let { return it }
             val nonce = pendingNonce()
             val resource = OutboundLedger.Resource.EvmNonce(network, account, nonce)
-            ledger.reserveEvm(request.id, resource, daily)
-            if (!ledger.beginSigning(request.id)) {
+            try {
+                ledger.reserveEvm(request.id, resource, daily)
+            } catch (conflict: OutboundLedger.Conflict) {
+                // A same-key worker may have acknowledged while this worker
+                // was reading the nonce. Do not convert a different intent
+                // conflict or unresolved same-key attempt into success.
+                prior()?.let { replay(it)?.let { existing -> return existing } }
+                throw conflict
+            }
+            // The persisted lane now belongs to this immutable intent: a
+            // different intent cannot complete a payout between this fresh
+            // pending balance read and the first signing claim. A same-key
+            // worker must independently preflight and contend for that claim.
+            // This is NOT a durable monetary reservation or settlement proof.
+            try {
+                preflight()
+            } catch (failure: Exception) {
+                try {
+                    // One DB transaction releases only this pre-sign intent's
+                    // exact nonce, lane and original daily hold. It must never
+                    // release a signing/unknown/submitted or subsequent intent.
+                    ledger.cancelBeforeSigning(request.id)
+                } catch (_: OutboundLedger.Conflict) {
+                    // A same-key worker may already have begun (or finished)
+                    // signing. Preserve its state, acknowledging only an
+                    // already recorded matching submission.
+                    prior()?.let { replay(it)?.let { existing -> return existing } }
+                    throw EvmOutboundFields.unavailable("Existing EVM intent advanced; reconcile before retrying")
+                } catch (_: Exception) {
+                    // If cleanup could not be committed, the lane may still
+                    // be held. Never signal that it was safely released.
+                    throw EvmOutboundFields.unavailable("Unable to cancel the presign EVM intent; inspect its status")
+                }
+                throw failure
+            }
+            val claimed = try {
+                ledger.beginSigning(request.id)
+            } catch (conflict: OutboundLedger.Conflict) {
+                // A different same-key precheck may have already acknowledged
+                // while this one's (successful) fresh read was in progress.
+                prior()?.let { replay(it)?.let { existing -> return existing } }
+                throw conflict
+            }
+            if (!claimed) {
+                prior()?.let { replay(it)?.let { existing -> return existing } }
                 throw EvmOutboundFields.unavailable("Existing EVM intent is already being signed")
             }
             // If the signer (or the process) fails here the intent remains

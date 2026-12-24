@@ -56,7 +56,9 @@ class EvmOutboundGateway(
         network: Network, from: String, walletCode: String, to: String, amount: BigDecimal,
         gasPriceGwei: Int, gasLimit: Long, data: String?,
         authority: EvmSpendAuthority? = null, dailyMaximum: BigDecimal? = null,
-        preflight: () -> Unit = {}
+        // All production routes must supply a fresh pending-balance check
+        // against the exact intended amounts, including scheduler paths.
+        preflight: () -> Unit
     ): EvmSubmission {
         val sender = EvmOutboundFields.address(from)
         val destination = EvmOutboundFields.address(to)

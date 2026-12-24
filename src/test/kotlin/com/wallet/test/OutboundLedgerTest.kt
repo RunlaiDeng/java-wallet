@@ -55,10 +55,12 @@ class OutboundLedgerTest {
         val db = source()
         ResourceDatabasePopulator(
             FileSystemResource("db/migrations/2026-12-22-outbound-ledger.sql"),
-            FileSystemResource("db/migrations/2026-12-22-outbound-daily-budget.sql")
+            FileSystemResource("db/migrations/2026-12-22-outbound-daily-budget.sql"),
+            FileSystemResource("db/migrations/2026-12-22-evm-outbound-lane.sql")
         ).execute(db)
         // This always points to a per-test H2 file, or the dedicated disposable CI schema.
         JdbcTemplate(db).apply {
+            update("DELETE FROM wallet_outbound_evm_lane")
             update("DELETE FROM wallet_outbound_day_hold")
             update("DELETE FROM wallet_outbound_day_budget")
             update("DELETE FROM wallet_outbound_reservation")

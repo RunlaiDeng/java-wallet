@@ -14,9 +14,12 @@ balances in wei and token balances in integer token base units.
 - Missing or malformed token decimals/balance ABI responses fail closed.
   A valid zero-decimal token is allowed, while an empty response is not
   interpreted as zero decimals.
-- These checks run before nonce allocation or requests to the signer or writer.
-  Tests call the real withdrawal entry point with read-only local doubles. They
-  install neither a live RPC client nor a signer.
+- These checks run before requests to the signer or writer. In the original
+  nondurable mode they run before the nonce read. In explicitly enabled durable
+  mode, the immutable intent's lane and nonce are first persisted; a new pending
+  balance check then runs under that lane before signing may be claimed.
+  Tests call real withdrawal and scheduler entry points with read-only local
+  doubles. They install neither a live RPC node nor a real signer.
 
 This covers existing legacy gas-price EVM withdrawals. It does not add
 EIP-1559 or any settlement guarantee. Non-EVM routes are outside this change.
@@ -121,21 +124,45 @@ legacy sending with unresolved rows.
   supplies the UTC day in the budget transaction. Policy edits must be
   coordinated with in-flight requests; there is no automatic approval workflow.
 - The database claims the intent, network/account lane, nonce and applicable
-  cap before invoking the signer, and records signing and submission
-  transitions separately. A signed transaction is not automatically replayed.
-  No raw signed transaction bytes or raw signer credentials are persisted.
+  cap before invoking the signer. Under that lane, all five service entries
+  reread the pending sender balance for the exact already-planned terms:
+  native withdrawal, native collection and fee funding require principal
+  plus maximum gas fee; token withdrawal and collection require token
+  principal and native maximum fee separately. Scheduler reads that choose
+  amounts before the lane are not sufficient pre-sign evidence. The existing
+  daily cap continues to count native withdrawal principal only.
+- A failed new precheck may cancel only the original intent before signing
+  has begun. The transition atomically releases its nonce, exact active
+  lane and its original daily hold, leaving the prior nonce floor unchanged.
+  An already advanced same-key intent cannot be canceled and may only
+  acknowledge its already stored receipt. A canceled key is terminal;
+  no automatic retry, replacement or fresh queue identity is created.
+  If the process dies before the precheck completes or cleanup cannot be
+  committed, the reservation remains; only the same immutable pre-sign
+  intent can be checked again under the existing reservation, or otherwise
+  needs manual review. No timeout-based reset is introduced.
+- Signing and submission transitions remain separate. A signed transaction
+  is not automatically replayed. No raw signed transaction bytes or raw
+  signer credentials are persisted.
 - The same key and unchanged normalized request can return an already accepted
   hash without re-signing, resending, or inserting another legacy history row.
-  Earlier balance/fee/policy checks can still reject a repeat that no longer
-  passes those checks. Authenticated `GET /wallet/v1/send_status` with the same
+  Earlier routing/fee/policy checks and the scheduler's planned amount
+  computation can still reject a repeat. Authenticated `GET /wallet/v1/send_status` with the same
   `Idempotency-Key` reads that operator's stored state without querying a node. If an acceptance survives but a legacy history write
   fails, reconcile the history with the durable record instead of retransmitting.
 - Unknown, failed-to-record, or interrupted signing/submission keeps the
   active account lane, even when the node's pending nonce advances. A known
-  matching response releases the lane and retains a floor and nonce record.
-  No automatic confirmation transition, account unlock, resend or
-  timeout-based refund exists. Operators must review interrupted and
-  reorganized transactions; a submitted hash is not finality.
+  matching response releases the lane and retains a floor and nonce record;
+  it is not finality or a durable monetary hold. No automatic confirmation
+  transition, account unlock after signing, resend or timeout-based refund
+  exists. Operators must review interrupted and reorganized transactions.
+  A pending balance response from a configured node can still be stale after
+  an acknowledgement; holding the lane through a new read does not make the
+  response canonical or prevent cumulative excess if the node is lagging or
+  external writes occur. No durable principal-plus-maximum-fee reservation,
+  token/native hold settlement or trusted balance-anchor scheme is added.
+  Unknown historical exposure and reorgs need review; do not mix modes or
+  deploy this as proof of aggregate solvency.
 
 The CI acceptance uses temporary H2 and MySQL, synthetic node and signer
 substitutes, and separate JVM workers against the same disposable MySQL store.
@@ -145,7 +172,9 @@ For a durable withdrawal, repeating the same authorized and unchanged intent
 returns its already-recorded transaction ID even if its earlier submission
 reduced the available balance. A new withdrawal still needs the current
 native amount plus fee, or the current token and native fee balances, before
-it can claim a nonce or reach the signer. An ERC-20 replay may still read the
+signing, after the durable nonce and lane claim. This closes the ordinary
+pre-reservation stale-read interleaving between cooperating requests, not
+stale-node or outside-process spending. An ERC-20 replay may still read the
 token denomination to match exact calldata. This repeat acknowledgement is
 not finality; use the scoped status/receipt rules below.
 

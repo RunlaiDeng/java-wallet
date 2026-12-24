@@ -248,6 +248,22 @@ internal class OutboundLedger(
         val row = lock(id)
         if (row.phase == Phase.CANCELLED_PRE_SIGN) return@atomic row
         ensure(row, Phase.REQUESTED, Phase.RESERVED)
+        // Match the exact reserved EVM account and this intent ID. In the
+        // optional EVM schema, acquire the account row before budget/resource
+        // changes (same lock order as reserveEvm). A plain generic reservation
+        // may not own a lane; zero matching rows changes no other owner.
+        val evmKey = held(id).singleOrNull()?.takeIf { it.kind == Kind.EVM_NONCE }
+        if (evmKey != null) {
+            val account = evmKey.coordinate.substringBefore(':')
+            check(evmKey.network == row.network && evmAccount.matches(account))
+            jdbc.update(
+                """UPDATE wallet_outbound_evm_lane SET active_intent_id=NULL
+                   WHERE network_ref=? AND account_ref=? AND active_intent_id=?""".trimIndent(),
+                evmKey.network.bytes(), account.lowercase(Locale.ROOT).bytes(), id
+            )
+        }
+        // Preserve floor_nonce and historical submitted/uncertain spend
+        // evidence. Release only a pre-sign hold, atomically with cancellation.
         dailyBudget.releaseBeforeSigning(row)
         jdbc.update("DELETE FROM wallet_outbound_reservation WHERE intent_id=?", id)
         change(row, Phase.CANCELLED_PRE_SIGN)
