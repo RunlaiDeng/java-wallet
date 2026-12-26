@@ -47,6 +47,12 @@ public address formatting offline and out of Wallet routes. The
 [RC37 dependency adaptation](RC37_CONSUMER_RESEARCH.md) keeps TON
 public address formatting offline and out of Wallet routes.
 
+[RC38](WALLET_REVIEW.md) now exposes the keyless receive-address profiles
+and EVM call review to authenticated operators, plus explicit read-only
+simulation on a configured node. The previous RC35–37 entries describe their
+historical scope. The new checks do not add wallet creation, custody, deposit
+or withdrawal routes. They are separate from the operational inventory below.
+
 ## Implemented routes versus verified operation
 
 | Surface | Current backend / verified scope | Remaining boundary |
@@ -61,7 +67,7 @@ public address formatting offline and out of Wallet routes.
 ## Acceptance before expanding support or releasing
 
 - [ ] **Exact dependency.** The current development source uses the
-  SHA-pinned, unpublished TokenCore RC37.
+  SHA-pinned, unpublished TokenCore RC38.
   Before changing that pin or releasing, reproduce the approved upstream source
   and exact Maven artifacts, check all checksums and the nested JAR, dependency
   graph, licensing and existing wallet linkages; independently rerun tests and

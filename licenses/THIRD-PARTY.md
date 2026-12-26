@@ -11,10 +11,13 @@
   exists only to migrate already stored historical verifiers to PBKDF2.
   See `commons-codec-legacy-Apache-2.0.txt` and `commons-codec-legacy-NOTICE.txt`.
 - Tokencore is GPLv3. This candidate uses the pinned Maven payload from
-  [Tokencore CI run 51991366798](https://github.com/RunlaiDeng/tokencore/actions/runs/51991366798)
-  (source commit `e41efe9d3675cfe33ab8db953ee6091671f20452`).
-  The complete [corresponding source tree](https://github.com/RunlaiDeng/tokencore/tree/e41efe9d3675cfe33ab8db953ee6091671f20452) includes build scripts and is archived in the same CI artifact as `tokencore-3.0.0-rc.37-source.tar.gz` with SHA-256
-  `b21690c935b7e294c2e93693d90fe5e0f82a7c4d05260562edab21a94f1bd6a5`.
+  [Tokencore CI run 52022078783](https://github.com/RunlaiDeng/tokencore/actions/runs/52022078783)
+  (source commit `febbb4f431116dc66116476904c45b02103fc630`).
+  The complete [corresponding source tree](https://github.com/RunlaiDeng/tokencore/tree/febbb4f431116dc66116476904c45b02103fc630) includes build scripts and is archived in the same CI artifact as `tokencore-3.0.0-rc.38-source.tar.gz` with SHA-256
+  `baa3abe79396eb7fa9a2688121f241ea802945bd0edd93e42045a0144fbecf28`.
   This is not a GitHub Release. The pre-release executable is used in local/CI smoke
   environments, not distributed as a GitHub release. A separately approved distribution
   must carry the complete corresponding source/build scripts and applicable GPLv3 notices.
+- [ZXing Core 3.6.0](https://central.sonatype.com/artifact/com.google.zxing/core/3.6.0)
+  generates the address-only QR matrix. Licensed under Apache License 2.0,
+  reproduced in `commons-codec-legacy-Apache-2.0.txt`.

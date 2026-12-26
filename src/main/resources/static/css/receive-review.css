@@ -1,0 +1,14 @@
+#address-form > label, #address-form .pair, #qr-actions { margin-top: 20px; }
+#address-form .pair label { min-width: 0; }
+#address-form select { font-family: inherit; }
+#address-form textarea { overflow-wrap: anywhere; }
+#format-tip, #sample { margin-top: 8px; }
+#sample { color: #934800; }
+#report .summary { overflow-wrap: anywhere; }
+#report.alert .summary { background: #682c20; }
+#report.alert .summary :is(.row, #subtitle) { color: #ffe0c6; }
+#code { text-align: center; padding-top: 12px; }
+#qr { display: block; margin-inline: auto; max-width: 100%; image-rendering: pixelated; }
+@media (max-width: 460px) {
+    #address-form .pair { grid-template-columns: 1fr; }
+}

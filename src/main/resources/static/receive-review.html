@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>收款地址核对 · Java Wallet</title>
+    <link rel="icon" href="img/review-wallet.svg">
+    <link rel="stylesheet" href="css/wallet-review.css">
+    <link rel="stylesheet" href="css/receive-review.css">
+    <script src="js/receive-review.js" defer></script>
+</head>
+<body class="review">
+<header>
+    <div class="wrap nav">
+        <a class="brand" href="index.html"><img src="img/review-wallet.svg" width="34" height="34" alt="">Java Wallet</a>
+        <nav aria-label="钱包工具">
+            <a href="wallet-review.html">交易核对</a>
+            <a href="receive-review.html" aria-current="page">收款地址核对</a>
+        </nav>
+        <span class="readonly">只读模式</span>
+    </div>
+</header>
+<main class="wrap">
+    <h1>核对收款地址</h1>
+    <p class="lead">向当前服务提交公开地址，检查格式和网络标记。请勿输入私钥、助记词或其他凭据。</p>
+    <noscript>请启用 JavaScript 使用地址核对工具。</noscript>
+    <p id="auth" role="alert" class="error" hidden>请先<a href="login.html">登录操作员账户</a>，再核对地址。</p>
+    <div class="panels">
+        <form class="panel" id="address-form" autocomplete="off" spellcheck="false">
+            <div class="row">
+                <h2>收款信息</h2>
+                <button class="quiet" type="button" id="example">填入示例</button>
+            </div>
+            <div class="pair">
+                <label>地址类型<select id="family"></select></label>
+                <label><span id="network-label">网络</span>
+                    <select id="profile"></select>
+                    <input id="custom" type="text" inputmode="numeric" hidden disabled required>
+                </label>
+            </div>
+            <p id="format-tip" class="hint"></p>
+            <label>收款地址
+                <textarea id="address" rows="3" autocapitalize="none" required placeholder="粘贴完整地址，不含空格"></textarea>
+            </label>
+            <label>独立来源的地址 <small>· 选填，仅在本页比对</small>
+                <textarea id="reference" rows="2" autocapitalize="none" placeholder="从另一个可信渠道获取同一地址"></textarea>
+            </label>
+            <p id="sample" class="hint" hidden>这是公开测试数据，请勿向示例地址转账。</p>
+            <p class="error" role="alert" id="error" hidden></p>
+            <div class="actions">
+                <button type="submit" class="primary" id="check">核对地址</button>
+                <button type="button" id="clear">清空</button>
+            </div>
+        </form>
+        <section class="panel report" aria-live="polite" tabindex="-1" id="report">
+            <div class="summary">
+                <div class="row"><span id="scope">核对结果</span><span id="network"></span></div>
+                <h2 id="kind">等待输入地址</h2>
+                <p id="subtitle">支持 9 类地址格式，核对过程不连接区块链节点。</p>
+            </div>
+            <div id="guide" class="report-body">
+                <ol>
+                    <li><h3>先确认收款网络</h3><p>地址相同，网络仍可能不同。请与收款方单独确认链和币种。</p></li>
+                    <li><h3>逐字符比对</h3><p>有第二份地址时，本页会标出第一个不同的位置。请勿只比对开头和结尾。</p></li>
+                    <li><h3>保留标签或备注</h3><p>部分平台需要 Destination Tag 或 Memo。缺少路由信息可能导致无法入账。</p></li>
+                </ol>
+            </div>
+            <div id="result" class="report-body" hidden>
+                <ul id="warnings"></ul>
+                <dl class="details" id="facts"></dl>
+                <div id="qr-actions" hidden>
+                    <button type="button" id="qr-toggle" aria-controls="code" aria-expanded="false">显示地址二维码</button>
+                    <div id="code" hidden>
+                        <canvas id="qr" role="img" aria-label="仅包含上方完整规范地址的二维码"></canvas>
+                        <p class="hint">仅编码上方规范地址，不附带额外网络、币种或备注。扫码后请再次核对。</p>
+                    </div>
+                </div>
+                <p class="footnote">格式核对无法确认地址归属、链上账户状态或资产是否能到账。</p>
+            </div>
+        </section>
+    </div>
+</main>
+</body>
+</html>

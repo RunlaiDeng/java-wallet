@@ -49,6 +49,11 @@ wallet:
   bitcoin:
     # Explicit, wallet-scoped RPC for Bitcoin Core descriptor imports only.
     descriptor-rpc-url: ${WALLET_BITCOIN_DESCRIPTOR_RPC_URL:}
+  evm-simulation:
+    # Separate from all withdrawal nodes. Only an explicit simulation request contacts this endpoint.
+    enabled: ${WALLET_EVM_SIMULATION_ENABLED:false}
+    rpc-url: ${WALLET_EVM_SIMULATION_RPC_URL:}
+    expected-chain-id: ${WALLET_EVM_SIMULATION_CHAIN_ID:}
   osmosis-observation:
     # Disabled; only a trusted explicit osmo-test-5 public LCD or local test fixture.
     enabled: ${WALLET_OSMOSIS_OBSERVATION_ENABLED:false}

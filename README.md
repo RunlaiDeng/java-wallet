@@ -6,6 +6,20 @@ A single Spring Boot service for the existing wallet APIs, blockchain RPC adapte
 
 This development snapshot uses a checksum-pinned Tokencore CI build, not a released version. See [explicit deposit ACK and candidate setup](docs/DEPOSIT_DELIVERY.md).
 
+## Review transactions and addresses
+
+Sign in with an existing operator account. Open **交易核对** at
+[`/wallet-review.html`](src/main/resources/static/wallet-review.html) for
+EVM transfers, approvals, NFTs, Permit2 and execution fee caps. Open
+**收款地址核对** at [`/receive-review.html`](src/main/resources/static/receive-review.html)
+for nine address families, routing fields, full-text comparison and local
+QR generation. The pages send public inputs to this Wallet server. Never
+submit keys, seed phrases or private signed permits.
+
+The [HTTP contract and operating limits](docs/WALLET_REVIEW.md) cover the
+two offline checks and the separately enabled, block-pinned EVM simulation.
+None of these paths authorize, create or submit a withdrawal.
+
 ## Start locally
 
 Install JDK 21 and Docker with Compose v2. In a **fresh local checkout**:

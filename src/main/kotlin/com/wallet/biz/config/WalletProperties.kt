@@ -11,9 +11,16 @@ data class WalletProperties(
     var operations: OperationsProps = OperationsProps(),
     var depositDelivery: DepositDeliveryProps = DepositDeliveryProps(),
     var bitcoin: BitcoinProps = BitcoinProps(),
+    var evmSimulation: EvmSimulationProps = EvmSimulationProps(),
     var osmosisObservation: OsmosisObservationProps = OsmosisObservationProps(),
     var solanaObservation: SolanaObservationProps = SolanaObservationProps()
 ) {
+    data class EvmSimulationProps(
+        var enabled: Boolean = false,
+        var rpcUrl: String = "",
+        var expectedChainId: String = ""
+    )
+
     data class BitcoinProps(var descriptorRpcUrl: String = "")
 
     /** Dedicated Osmosis testnet native-balance lookup; never selects a signer or wallet. */

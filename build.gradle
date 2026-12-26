@@ -59,6 +59,7 @@ dependencies {
   implementation 'io.micrometer:micrometer-registry-prometheus'
   implementation 'tools.jackson.module:jackson-module-kotlin'
   implementation 'org.apache.commons:commons-lang3'
+  implementation 'com.google.zxing:core:3.6.0'
   implementation 'commons-codec:commons-codec'
   implementation 'org.springframework.security:spring-security-crypto'
   implementation 'com.github.ben-manes.caffeine:caffeine'
@@ -121,4 +122,23 @@ tasks.register('verifyOsmosisPublicObservation', JavaExec) {
   ['https.proxyHost', 'https.proxyPort', 'http.nonProxyHosts', 'javax.net.ssl.trustStore', 'javax.net.ssl.trustStoreType'].each { name ->
     if (System.getProperty(name) != null) systemProperty name, System.getProperty(name)
   }
+}
+
+// Reuse the disposable, authenticated operator fixture. The JS checks need local Chromium.
+['WalletReview', 'ReceiveReview'].each { name ->
+  tasks.register("verify${name}Browser", JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.wallet.test.ui.AdminDepositBrowserFixture'
+    maxHeapSize = '512m'
+    def page = name == 'WalletReview' ? 'wallet-review' : 'receive-review'
+    args file("scripts/test-${page}-browser.cjs").absolutePath
+  }
+}
+
+tasks.register('verifyEvmSimulationGeth', JavaExec) {
+  dependsOn tasks.named('testClasses')
+  classpath = sourceSets.test.runtimeClasspath
+  mainClass = 'com.wallet.test.ui.EvmSimulationFixture'
+  maxHeapSize = '256m'
 }

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>交易核对 · Java Wallet</title>
+    <link rel="icon" href="img/review-wallet.svg">
+    <link rel="stylesheet" href="css/wallet-review.css">
+    <script src="js/wallet-review.js" defer></script>
+</head>
+<body class="review">
+<header>
+    <div class="wrap nav">
+        <a class="brand" href="index.html"><img src="img/review-wallet.svg" width="34" height="34" alt="">Java Wallet</a>
+        <nav aria-label="钱包工具">
+            <a href="wallet-review.html" aria-current="page">交易核对</a>
+            <a href="receive-review.html">收款地址核对</a>
+        </nav>
+        <span class="readonly">只读模式</span>
+    </div>
+</header>
+<main class="wrap">
+    <h1>核对 EVM 交易</h1>
+    <p class="lead">仅向本服务提交公开交易参数。请勿粘贴私钥、助记词或未公开的签名。</p>
+    <noscript>请启用 JavaScript 使用交易核对工具。</noscript>
+    <p id="auth" role="alert" class="error" hidden>请先<a href="login.html">登录操作员账户</a>，再核对交易。</p>
+    <div class="panels">
+        <form id="request" class="panel" autocomplete="off" spellcheck="false">
+            <div class="row">
+                <h2>交易参数</h2>
+                <button type="button" class="quiet" id="paste" aria-haspopup="dialog">
+                    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                        <rect x="6" y="2" width="8" height="4" rx="1.5"/>
+                        <path d="M6 4H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2M7 10h6m-6 4h4"/>
+                    </svg>粘贴 JSON
+                </button>
+            </div>
+            <div class="examples">
+                <span class="hint">填入示例</span>
+                <button type="button" id="transfer">代币转账</button>
+                <button type="button" id="approval">无限授权</button>
+                <span class="hint" id="sample" hidden>示例数据</span>
+            </div>
+            <div class="pair">
+                <label>预期链 ID <small>· 独立确认</small>
+                    <input name="expectedChainId" inputmode="numeric" placeholder="例如 1" required>
+                </label>
+                <label>交易链 ID
+                    <input name="chainId" inputmode="numeric" placeholder="交易中的链 ID" required>
+                </label>
+            </div>
+            <label>发起地址 <small>· From</small>
+                <input name="from" placeholder="0x…" required>
+            </label>
+            <label>目标地址 <small>· To，转代币时填写合约地址</small>
+                <input name="to" placeholder="0x…" required>
+            </label>
+            <label>原生币金额 <small>· Wei</small>
+                <input name="valueWei" inputmode="numeric" placeholder="0" required>
+            </label>
+            <label>调用数据 <small>· Data</small>
+                <textarea name="data" rows="2" placeholder="无调用数据时填 0x" required></textarea>
+            </label>
+            <div class="row fee-heading">
+                <h3>网络费用</h3>
+                <div class="switch" role="group" aria-label="费用模式">
+                    <button type="button" id="dynamic" aria-pressed="true">EIP-1559</button>
+                    <button type="button" id="legacy" aria-pressed="false">Legacy</button>
+                </div>
+            </div>
+            <div class="gas">
+                <label>Gas 上限
+                    <input name="gasLimit" inputmode="numeric" placeholder="65000" required>
+                </label>
+                <label>单价上限 <small>· Wei/Gas</small>
+                    <input name="maxFeePerGasWei" inputmode="numeric" placeholder="30000000000" required>
+                </label>
+                <label>小费上限 <small>· Wei/Gas</small>
+                    <input name="maxPriorityFeePerGasWei" inputmode="numeric" placeholder="1000000000" required>
+                </label>
+                <label hidden>Gas 单价 <small>· Wei/Gas</small>
+                    <input name="gasPriceWei" inputmode="numeric" placeholder="20000000000" required disabled>
+                </label>
+            </div>
+            <p id="error" class="error" role="alert" hidden></p>
+            <div class="actions">
+                <button type="button" id="clear">清空</button>
+                <button type="submit" class="primary" id="check" disabled>核对交易</button>
+            </div>
+        </form>
+        <section class="panel report" id="report" tabindex="-1" aria-label="核对结果">
+            <div class="summary">
+                <div class="row">
+                    <span>核对结果</span>
+                    <span id="network"></span>
+                </div>
+                <h2 id="kind" role="status">等待核对</h2>
+                <p id="subtitle">填写参数或载入示例，点击「核对交易」查看解析结果。</p>
+                <svg id="receipt" width="110" height="126" viewBox="0 0 110 126" fill="none" aria-hidden="true">
+                    <g transform="rotate(12 53 63)">
+                        <path d="M19 17H86V109L75 102L64 109L53 102L42 109L31 102L19 109Z" fill="#18504E" stroke="#68A399" stroke-width="1.5"/>
+                        <path d="M33 37H71M33 49H63M33 61H45" stroke="#90C6BC" stroke-width="4" stroke-linecap="round"/>
+                    </g>
+                    <path d="M13 40V28H26M96 40V28H83M13 85V97H26M96 85V97H83" stroke="#8FE7BD" stroke-width="2.5" stroke-linecap="round"/>
+                    <path d="M5 76H103" stroke="#BDFBD7" stroke-width="3" stroke-linecap="round"/>
+                </svg>
+            </div>
+            <div class="report-body">
+                <div id="guide">
+                    <h3>签名前，先核对三件事</h3>
+                    <ol>
+                        <li><strong>谁会收到资产？</strong><p>核实链 ID 和接收地址。转代币时，目标地址通常是代币合约。</p></li>
+                        <li><strong>授予了哪些权限？</strong><p>即使原生币金额为零，也可能授权他人转走代币或整组 NFT。</p></li>
+                        <li><strong>最多需要多少原生币？</strong><p>检查 Gas 上限和单价。部分网络还会收取额外的数据费用。</p></li>
+                    </ol>
+                </div>
+                <div id="result" hidden>
+                    <ul id="warnings"></ul>
+                    <dl class="details" id="intent"></dl>
+                    <div class="budget">
+                        <span>原生币金额 + 最高执行费</span>
+                        <strong id="total"></strong>
+                        <p id="unit"></p>
+                        <p id="fee"></p>
+                    </div>
+                    <p class="hint">不含代币转出、授权额度及链上可能另收的费用。</p>
+                    <details>
+                        <summary>查看费用明细与调用数据摘要</summary>
+                        <dl class="details" id="technical"></dl>
+                    </details>
+                    <div class="simulation">
+                        <h3>节点模拟</h3>
+                        <p class="hint">仅在点击下方按钮后，才会把这笔交易的参数发给管理员配置的节点。调用返回不代表转账成功，也无法确认资产变化。</p>
+                        <button type="button" id="simulate">发送至节点并模拟</button>
+                        <p id="simulation-status" role="status" hidden></p>
+                        <dl class="details" id="observation" hidden></dl>
+                    </div>
+                </div>
+                <p class="footnote">本页不会签名或广播。静态解析无法验证合约行为，也无法证明交易安全。</p>
+            </div>
+        </section>
+    </div>
+</main>
+<dialog id="import" aria-labelledby="import-heading">
+    <h2 id="import-heading">粘贴交易参数</h2>
+    <p class="hint">使用下方示例格式，数值请填十进制字符串。预期链 ID 需要独立填写，不会从 JSON 导入。请勿输入私钥、助记词或未公开的签名。</p>
+    <textarea id="json" rows="12" aria-label="交易 JSON" spellcheck="false" autocomplete="off"></textarea>
+    <p id="import-error" class="error" role="alert" hidden></p>
+    <div class="actions">
+        <button type="button" id="cancel">取消</button>
+        <button type="button" id="apply" class="primary">填入表单</button>
+    </div>
+</dialog>
+</body>
+</html>
