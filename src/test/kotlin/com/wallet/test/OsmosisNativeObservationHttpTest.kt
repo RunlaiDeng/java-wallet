@@ -106,6 +106,44 @@ class OsmosisNativeObservationHttpTest {
     }
 
     @Test
+    fun `gateway metadata from the balance response supplies its exact height`() {
+        val expected = "85186414"
+        for (plain in listOf(emptyList(), listOf(expected))) {
+            calls.clear()
+            reply = { path -> if (path == BANK)
+                success(path, "62199658350513", null).copy(heights = plain, gatewayHeights = listOf(expected))
+                else success(path).copy(gatewayHeights = listOf("1")) }
+            val observed = data(request("$endpoint?address=$ADDRESS"))
+            assertThat(observed["displayAmount"].asString()).isEqualTo("62199658.350513")
+            assertThat(observed["blockHeight"].isString).isTrue()
+            assertThat(observed["blockHeight"].asString()).isEqualTo(expected)
+            assertThat(observed["heightStatus"].asString()).isEqualTo("NODE_REPORTED")
+            assertCalls(NODE, STAKING, BANK)
+        }
+        assertNoWalletRows()
+    }
+
+    @Test
+    fun `gateway metadata cannot mask duplicate invalid or conflicting heights`() {
+        val base = success(BANK, "0", null)
+        val invalid = listOf(
+            base.copy(gatewayHeights = listOf("0")),
+            base.copy(gatewayHeights = listOf("1,2")),
+            base.copy(gatewayHeights = listOf("1", "1")),
+            base.copy(heights = listOf("1"), gatewayHeights = listOf("2")),
+            base.copy(heights = listOf("1"), gatewayHeights = listOf("junk")),
+            base.copy(heights = listOf("1", "1"), gatewayHeights = listOf("1"))
+        )
+        for ((i, response) in invalid.withIndex()) {
+            calls.clear()
+            reply = { path -> if (path == BANK) response else success(path) }
+            assertUnobservable(i)
+            assertCalls(NODE, STAKING, BANK)
+        }
+        assertNoWalletRows()
+    }
+
+    @Test
     fun `wrong chain ID or native staking denomination stops before any balance query`() {
         for (bad in listOf("""{"default_node_info":{"network":"osmosis-1"}}""",
             """{"default_node_info":{"network":"osmo-test-5","network":"osmosis-1"}}""",
@@ -270,7 +308,7 @@ class OsmosisNativeObservationHttpTest {
         private const val BANK="/cosmos/bank/v1beta1/balances/$ADDRESS/by_denom"
         private val MAX=BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE).toString()
         private data class Call(val path:String,val method:String,val query:String?,val credentials:Boolean)
-        private data class Reply(val code:Int,val body:String,val heights:List<String> = emptyList(),val location:String?=null,val chunked:Boolean=false)
+        private data class Reply(val code:Int,val body:String,val heights:List<String> = emptyList(),val location:String?=null,val chunked:Boolean=false, val gatewayHeights:List<String> = emptyList())
         private val calls=CopyOnWriteArrayList<Call>()
         private val redirects=AtomicInteger()
         @Volatile private var reply:(String)->Reply={ path -> success(path) }
@@ -294,6 +332,7 @@ class OsmosisNativeObservationHttpTest {
                         ex.requestHeaders.containsKey("access_token") || ex.requestHeaders.containsKey("Authorization")))
                     val r=reply(path)
                     r.heights.forEach { ex.responseHeaders.add("x-cosmos-block-height",it) }
+                    r.gatewayHeights.forEach { ex.responseHeaders.add("Grpc-Metadata-X-Cosmos-Block-Height",it) }
                     if(r.location!=null) ex.responseHeaders.set("Location",r.location)
                     ex.responseHeaders.set("Content-Type","application/json")
                     val bytes=r.body.toByteArray(StandardCharsets.UTF_8)

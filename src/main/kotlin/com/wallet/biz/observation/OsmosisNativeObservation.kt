@@ -59,7 +59,7 @@ class OsmosisNativeObservation(private val properties: WalletProperties) {
             check(coin?.isObject == true && coin.get("denom")?.isString == true &&
                 coin.get("denom").asString() == DENOM)
             val amount = coinAmount(coin.get("amount"))
-            val height = balanceHeight(observation.heights)
+            val height = balanceHeight(observation.heights, observation.gatewayHeights)
             Balance(CHAIN_ID, address, DENOM, amount.toString(), BigDecimal(amount, DISPLAY_EXPONENT).toPlainString(),
                 "OSMO", DISPLAY_EXPONENT, height, if (height == null) HeightStatus.UNAVAILABLE else HeightStatus.NODE_REPORTED,
                 target.source)
@@ -105,9 +105,12 @@ class OsmosisNativeObservation(private val properties: WalletProperties) {
         return amount
     }
 
-    private fun balanceHeight(values: List<String>): String? {
-        if (values.isEmpty()) return null
-        val height = values.single()
+    private fun balanceHeight(direct: List<String>, gateway: List<String>): String? {
+        // gRPC-Gateway forwards Cosmos metadata with its own HTTP prefix.
+        // Each spelling is single-valued; if both are present they must agree exactly.
+        check(direct.size <= 1 && gateway.size <= 1)
+        val height = direct.firstOrNull() ?: gateway.firstOrNull() ?: return null
+        check(gateway.isEmpty() || gateway.first() == height)
         // Only use the exact reported balance-response header, never another RPC's height.
         check(height.matches(Regex("[1-9][0-9]{0,18}")) && (height.toLongOrNull() ?: 0L) > 0)
         return height
@@ -138,7 +141,7 @@ private class OsmosisReadOnlyLcd(private val root: HttpUrl, local: Boolean) {
     fun nativeBalance(address: String) = read(root.newBuilder().addPathSegments("cosmos/bank/v1beta1/balances")
         .addPathSegment(address).addPathSegment("by_denom").addQueryParameter("denom", "uosmo").build())
 
-    data class Result(val json: JsonNode, val heights: List<String>)
+    data class Result(val json: JsonNode, val heights: List<String>, val gatewayHeights: List<String>)
 
     private fun read(url: HttpUrl): Result {
         val request = Request.Builder().url(url).get().header("Accept", "application/json")
@@ -151,7 +154,8 @@ private class OsmosisReadOnlyLcd(private val root: HttpUrl, local: Boolean) {
             check(bytes.size <= MAX_RESPONSE_BYTES)
             val json = mapper.readTree(bytes)
             check(json.isObject && !json.has("error") && !json.has("code"))
-            Result(json, res.headers.values("x-cosmos-block-height"))
+            Result(json, res.headers.values("x-cosmos-block-height"),
+                res.headers.values("grpc-metadata-x-cosmos-block-height"))
         }
     }
 

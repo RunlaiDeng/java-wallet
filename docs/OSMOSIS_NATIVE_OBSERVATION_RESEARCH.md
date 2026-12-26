@@ -105,10 +105,13 @@ The successful observed response was:
 }
 ```
 
-For a valid single positive `x-cosmos-block-height` header actually
-returned by the bank query, the response instead uses the exact string
-height and `NODE_REPORTED`. Missing height stays null; duplicate, malformed,
-zero, negative and out-of-range height fail rather than guessing.
+For a valid single positive `x-cosmos-block-height` or Cosmos
+[gRPC-Gateway response metadata](https://github.com/cosmos/cosmos-sdk/issues/24049)
+header `grpc-metadata-x-cosmos-block-height` actually returned by the bank
+query, the response instead uses the exact string height and `NODE_REPORTED`.
+The two spellings, if both present, must each appear once and agree. Missing
+height stays null; repeated, conflicting, malformed, zero, negative and
+out-of-range height fail rather than guessing.
 A legitimate zero differs from unavailable/malformed data. The endpoint
 observes a node-reported native **bank** balance (not necessarily
 spendable funds, vesting/staking position, token inventory, ownership,
@@ -125,6 +128,24 @@ testnet call. The wallet response is `no-store`. The public HTTPS client
 uses the process's normal trusted JVM proxy/TLS configuration; it never
 sends client credentials. Literal local fixtures are accessed without
 a proxy.
+
+## Fresh public testnet response-header evidence
+
+On December 26, 2026 UTC, the same official LCD identified `osmo-test-5`
+and `uosmo`, and listed its public `distribution` module account
+`osmo1jv65s3grqf6v6jl3dp4t6c9t9rk99cd80yhvld`. The existing Wallet
+HTTP route, with exact RC31 and disposable H2, observed its positive
+bank balance but previously reported `UNAVAILABLE` for the height. The
+LCD supplied the height in gRPC-Gateway response metadata instead of the
+plain header. The updated route returned `62199658350513` uosmo
+(`62199658.350513` testnet OSMO) and height `85187336` as `NODE_REPORTED`.
+A separately issued direct GET to the same official bank endpoint pinned
+to that height returned the same exact amount and metadata height.
+
+Neither the module account nor Wallet's address, deposit or withdrawal
+tables were modified. No keys, faucet request or transactions were used.
+This compares the real Wallet entry point with the official LCD wire
+response, not independent providers, consensus finality or spendability.
 
 ## Configuration and acceptance boundary
 
