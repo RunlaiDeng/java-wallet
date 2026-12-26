@@ -427,9 +427,11 @@ imagining any backend routes for them.
 
 Route booleans mean **declared paths only**; they cannot authorize a
 withdrawal or establish node availability, signer setup, balance correctness,
-settlement or production approval. `schedulerStartupSwitchOn` and
-`withdrawalGlobalSwitchOn` expose only the respective global switches,
-not the per-chain configuration or durable execution result. Native
+settlement or production approval. `schedulerStartupSwitchOn` reports the
+scheduler's case-insensitive literal `true` startup gate; aliases such as
+`on` do not create the scheduler. `withdrawalGlobalSwitchOn` reports only
+the global withdrawal switch. Neither field reports per-chain
+configuration or a durable execution result. Native
 Bitcoin-family scanning is `IMPLEMENTED_NOT_SCHEDULED`; the current
 Omni stage refers to tokens, not native Bitcoin scanning. ETH and TRON
 scanner entries explicitly describe stages, not active jobs or confirmed

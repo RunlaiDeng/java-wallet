@@ -15,6 +15,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Primary
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.annotation.DirtiesContext
+import tools.jackson.databind.json.JsonMapper
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -72,6 +73,12 @@ class ChainSyncMetricsHttpTest {
         assertThat(sample(body, "tron", "returned", "count")).isEqualTo(1.0)
         assertThat(sample(body, "address_import", "returned", "count")).isEqualTo(1.0)
         assertThat(body).doesNotContain("fixture-stage-exception-text", TOKEN)
+
+        val inventory = scrape(TOKEN, "/block_chain/v1/get_chain_capabilities")
+        assertThat(inventory.statusCode()).isEqualTo(200)
+        val payload = JsonMapper().readTree(inventory.body())
+        assertThat(payload.path("code").asInt()).isEqualTo(200)
+        assertThat(payload.path("data").path("schedulerStartupSwitchOn").asBoolean()).isTrue()
     }
 
     private fun scrape(token: String?, path: String = "/admin/monitoring/chain-sync"): HttpResponse<String> {

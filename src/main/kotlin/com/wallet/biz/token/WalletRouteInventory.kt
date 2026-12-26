@@ -16,8 +16,14 @@ class WalletRouteInventory(
     private val wallet: WalletProperties,
     private val osmosisObservation: OsmosisNativeObservation,
     private val solanaObservation: SolanaNativeObservation,
-    @Value("\${wallet.scheduler.enabled:false}") private val schedulerStartupSwitchOn: Boolean
+    @Value("\${wallet.scheduler.enabled:false}") schedulerBooleanProperty: Boolean,
+    @Value("\${wallet.scheduler.enabled:false}") schedulerLiteralProperty: String
 ) {
+    // Keep existing Boolean binding/validation, but reflect the scheduler's
+    // @ConditionalOnProperty(havingValue = "true") literal startup gate.
+    private val schedulerStartupSwitchOn =
+        schedulerBooleanProperty && schedulerLiteralProperty.equals("true", ignoreCase = true)
+
     fun snapshot(): CapabilitySnapshot {
         val registered = catalog.snapshot().symbolsByChain
         val chains = (knownIdentifiers + registered.keys).sorted().map { chain ->
