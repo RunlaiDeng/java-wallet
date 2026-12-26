@@ -41,7 +41,9 @@ account-creation route or other backend capability. The
 [RC34 dependency adaptation](RC34_CONSUMER_RESEARCH.md) adds no Bitcoin
 address-generation, transaction or withdrawal route. The
 [RC35 dependency adaptation](RC35_CONSUMER_RESEARCH.md) keeps the SS58
-AccountId32 codec offline and out of Wallet routes.
+AccountId32 codec offline and out of Wallet routes. The
+[RC36 dependency adaptation](RC36_CONSUMER_RESEARCH.md) keeps XDC
+public address formatting offline and out of Wallet routes.
 
 ## Implemented routes versus verified operation
 
@@ -57,7 +59,7 @@ AccountId32 codec offline and out of Wallet routes.
 ## Acceptance before expanding support or releasing
 
 - [ ] **Exact dependency.** The current development source uses the
-  SHA-pinned, unpublished TokenCore RC35.
+  SHA-pinned, unpublished TokenCore RC36.
   Before changing that pin or releasing, reproduce the approved upstream source
   and exact Maven artifacts, check all checksums and the nested JAR, dependency
   graph, licensing and existing wallet linkages; independently rerun tests and
