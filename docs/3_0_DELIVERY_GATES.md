@@ -37,7 +37,9 @@ SDK on Wallet's classpath, not a new backend Stellar route. The
 [RC32 dependency adaptation](RC32_CONSUMER_RESEARCH.md) preserves those
 routes and keeps XRPL NetworkID signing offline and out of the backend. The
 [RC33 dependency adaptation](RC33_CONSUMER_RESEARCH.md) adds no Stellar
-account-creation route or other backend capability.
+account-creation route or other backend capability. The
+[RC34 dependency adaptation](RC34_CONSUMER_RESEARCH.md) adds no Bitcoin
+address-generation, transaction or withdrawal route.
 
 ## Implemented routes versus verified operation
 
@@ -53,7 +55,7 @@ account-creation route or other backend capability.
 ## Acceptance before expanding support or releasing
 
 - [ ] **Exact dependency.** The current development source uses the
-  SHA-pinned, unpublished TokenCore RC33.
+  SHA-pinned, unpublished TokenCore RC34.
   Before changing that pin or releasing, reproduce the approved upstream source
   and exact Maven artifacts, check all checksums and the nested JAR, dependency
   graph, licensing and existing wallet linkages; independently rerun tests and

@@ -11,10 +11,10 @@
   exists only to migrate already stored historical verifiers to PBKDF2.
   See `commons-codec-legacy-Apache-2.0.txt` and `commons-codec-legacy-NOTICE.txt`.
 - Tokencore is GPLv3. This candidate uses the pinned Maven payload from
-  [Tokencore CI run 51936018078](https://github.com/RunlaiDeng/tokencore/actions/runs/51936018078)
-  (source commit `19f9a11147079fee531ce52b6302fe8daf3d566f`).
-  The complete [corresponding source tree](https://github.com/RunlaiDeng/tokencore/tree/19f9a11147079fee531ce52b6302fe8daf3d566f) includes build scripts and is archived in the same CI artifact as `tokencore-3.0.0-rc.33-source.tar.gz` with SHA-256
-  `b06bb74aabe57797d8f1d36cf2f9ffd44c39e2891455efcd822f3ad923d49ebb`.
+  [Tokencore CI run 51962627655](https://github.com/RunlaiDeng/tokencore/actions/runs/51962627655)
+  (source commit `6ff0b4411c483a8e835e8ced010f9e5268f17b6c`).
+  The complete [corresponding source tree](https://github.com/RunlaiDeng/tokencore/tree/6ff0b4411c483a8e835e8ced010f9e5268f17b6c) includes build scripts and is archived in the same CI artifact as `tokencore-3.0.0-rc.34-source.tar.gz` with SHA-256
+  `37bde486efdd2a9edb2974fdb279bd84662b0b477fe67254320fd6359ef225b1`.
   This is not a GitHub Release. The pre-release executable is used in local/CI smoke
   environments, not distributed as a GitHub release. A separately approved distribution
   must carry the complete corresponding source/build scripts and applicable GPLv3 notices.

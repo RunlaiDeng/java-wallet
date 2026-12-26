@@ -11,9 +11,9 @@ import org.junit.jupiter.api.assertThrows
 /** A refusal-only package smoke: no real or synthetic key material is created or accessed. */
 class PackagedTokencoreBchBoundaryTest {
     @Test
-    fun `pinned RC33 refuses BCH wallet and chain aliases before secret access or input mutation`() {
+    fun `pinned RC34 refuses BCH wallet and chain aliases before secret access or input mutation`() {
         assertThat(BitcoinTransaction::class.java.protectionDomain.codeSource.location.path)
-            .endsWith("/tokencore-3.0.0-rc.33.jar")
+            .endsWith("/tokencore-3.0.0-rc.34.jar")
         val metadata = Metadata().apply { chainType = ChainType.BITCOINCASH }
         val inaccessible = object : Wallet(null) {
             override fun getMetadata() = metadata

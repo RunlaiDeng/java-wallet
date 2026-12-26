@@ -46,7 +46,7 @@ class StellarCoreCandidateTest {
     @Test
     fun exactPinnedSdkRetainsUnsignedMuxedRoutingIdsAndOfficialEnvelopes() {
         assertTrue(StellarMuxedAddress::class.java.protectionDomain.codeSource.location.toString()
-            .endsWith("/tokencore-3.0.0-rc.33.jar"))
+            .endsWith("/tokencore-3.0.0-rc.34.jar"))
         val seed = ByteArray(32) { 25 }
         val hashes = mutableListOf<String>()
         try {
@@ -78,7 +78,7 @@ class StellarCoreCandidateTest {
     @Test
     fun exactPinnedSdkSignsOfficialOfflineCreateAccountWithoutAddingWalletSupport() {
         assertTrue(StellarAccountCreation::class.java.protectionDomain.codeSource.location.toString()
-            .endsWith("/tokencore-3.0.0-rc.33.jar"))
+            .endsWith("/tokencore-3.0.0-rc.34.jar"))
         // First official synthetic TESTNET vector, generated in Core RC33 by
         // interop/stellar/generate-create-account-vectors.mjs. Never fund it.
         val payer = "GD5EQNAUP5XGSDBWSPX7MEZWARSAHTMK4KQU6MNTYQDTLBLJEOKWLSJG"
