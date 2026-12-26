@@ -7,6 +7,8 @@ import com.wallet.biz.config.WalletProperties
 import com.wallet.hsm.config.ScanKeyStoreConfig
 import com.wallet.hsm.controller.HsmController
 import org.assertj.core.api.Assertions.assertThat
+import org.consenlabs.tokencore.wallet.chain.ChainCapabilities
+import org.consenlabs.tokencore.wallet.model.ChainType
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -142,6 +144,36 @@ class WebApiApplicationTest {
             }
             for (field in listOf("tokenWithdrawalRoute", "nativeDepositScan", "tokenDepositScan", "watchOnlyImport"))
                 assertThat(stellar[field].asString()).isEqualTo("NONE")
+        } finally {
+            walletProperties.operations.withdrawEnabled = previousWithdraw
+        }
+    }
+
+    @Test
+    fun `RC32 XRPL NetworkID support never enables an XRP backend route`() {
+        val capabilities = ChainCapabilities.describe(ChainType.XRP)
+        assertThat(capabilities[ChainCapabilities.Feature.XRP_NETWORK_ID_PAYMENT])
+            .isEqualTo(ChainCapabilities.Level.LOCAL_TESTED)
+        assertThat(capabilities[ChainCapabilities.Feature.RPC_BROADCAST])
+            .isEqualTo(ChainCapabilities.Level.NOT_IMPLEMENTED)
+
+        authenticateFixture()
+        jdbc.update("INSERT INTO token (chain_type,token_symbol) VALUES (?,?)", ChainType.XRP, "XRP_FIXTURE")
+        val previousWithdraw = walletProperties.operations.withdrawEnabled
+        try {
+            walletProperties.operations.withdrawEnabled = true
+            val inventory = data(get(CAPABILITIES, TOKEN))
+            assertThat(inventory["withdrawalGlobalSwitchOn"].asBoolean()).isTrue()
+            assertThat(inventory["liveVerification"].asString()).isEqualTo("NOT_PERFORMED")
+            val xrp = chain(inventory, ChainType.XRP)
+            assertThat(xrp["catalogSymbols"].toList().map { it.asString() }).containsExactly("XRP_FIXTURE")
+            for (field in listOf("addressCreationRoute", "chainBalanceRoute", "chainTransactionHashRoute",
+                "chainFeeRecommendationRoute", "nativeWithdrawalRoute")) {
+                assertThat(xrp[field].isBoolean).isTrue()
+                assertThat(xrp[field].asBoolean()).isFalse()
+            }
+            for (field in listOf("tokenWithdrawalRoute", "nativeDepositScan", "tokenDepositScan", "watchOnlyImport"))
+                assertThat(xrp[field].asString()).isEqualTo("NONE")
         } finally {
             walletProperties.operations.withdrawEnabled = previousWithdraw
         }

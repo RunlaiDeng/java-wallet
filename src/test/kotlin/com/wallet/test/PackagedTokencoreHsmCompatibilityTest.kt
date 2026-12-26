@@ -42,7 +42,7 @@ class PackagedTokencoreHsmCompatibilityTest {
             val nonceValue = BigInteger("9007199254740993")
             assertThat(eth.address.removePrefix("0x").lowercase()).isEqualTo(sender.removePrefix("0x"))
             assertThat(EthereumTransaction::class.java.protectionDomain.codeSource.location.path)
-                .endsWith("/tokencore-3.0.0-rc.31.jar")
+                .endsWith("/tokencore-3.0.0-rc.32.jar")
             fun request(chain: String, wallet: String = eth.id) = SignEthereumPo().apply {
                 chainId = chain
                 walletId = wallet

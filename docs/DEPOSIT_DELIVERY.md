@@ -2,11 +2,11 @@
 
 This branch is **3.0.0-dev**, not a release. Candidate CI rebuilds Tokencore from
 pinned source and checks that the resulting bytes exactly match the publicly
-visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51672176694)
-for commit `d3c2b99982df927bfd11336d842e9db121ff6e03`. The Maven ZIP and each
+visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51910626568)
+for commit `1c49ea7cb6e25d68043e5d14c8614bd998d55149`. The Maven ZIP and each
 of its four module JAR/POM pairs are pinned before loading; only the core
 module is linked into the wallet. The optional Bitcoin, TON and Cardano
-modules are verified but not loaded. See the [RC31 compatibility scope](RC31_CONSUMER_RESEARCH.md) and the
+modules are verified but not loaded. See the [RC32 compatibility scope](RC32_CONSUMER_RESEARCH.md) and the
 [historical RC30 development consumer](RC30_CONSUMER_RESEARCH.md).
 Source compatibility is not deployment or a stable release. Solana HD,
 ATA and Stellar muxed-recipient fixtures exercise the SDK on the wallet
@@ -27,13 +27,13 @@ For the normal local path, run
 pinned public source and verifies the exact bytes. Then run
 `./gradlew clean check bootJar` or start Compose.
 
-Alternatively, download the exact [CI artifact](https://github.com/RunlaiDeng/tokencore/actions/runs/51672176694/artifacts/17803351411)
+Alternatively, download the exact [CI artifact](https://github.com/RunlaiDeng/tokencore/actions/runs/51910626568/artifacts/17897339135)
 and extract its
-`tokencore-3.0.0-rc.31-maven.zip` locally, and verify SHA-256
-`37b6c5a82c7bdf25ec820cb074851ebbc30ff62c180026f9330d5fb13da7821b`. Then:
+`tokencore-3.0.0-rc.32-maven.zip` locally, and verify SHA-256
+`6fa384b4c71eb62f9b2de0464b6295db37ed0bed46db28063132470d743cb08d`. Then:
 
 ```sh
-./gradlew -PtokencoreCandidateZip=/absolute/path/to/tokencore-3.0.0-rc.31-maven.zip clean check bootJar
+./gradlew -PtokencoreCandidateZip=/absolute/path/to/tokencore-3.0.0-rc.32-maven.zip clean check bootJar
 ```
 
 The candidate package cannot be selected by an unverified default. A local

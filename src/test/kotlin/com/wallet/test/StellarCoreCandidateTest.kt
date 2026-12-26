@@ -45,7 +45,7 @@ class StellarCoreCandidateTest {
     @Test
     fun exactPinnedSdkRetainsUnsignedMuxedRoutingIdsAndOfficialEnvelopes() {
         assertTrue(StellarMuxedAddress::class.java.protectionDomain.codeSource.location.toString()
-            .endsWith("/tokencore-3.0.0-rc.31.jar"))
+            .endsWith("/tokencore-3.0.0-rc.32.jar"))
         val seed = ByteArray(32) { 25 }
         val hashes = mutableListOf<String>()
         try {

@@ -33,7 +33,9 @@ and rejects ambiguous existing HSM address selection. Source promotion is
 not a stable release, production deployment, or activation of extra chain
 operations. The [RC31 dependency adaptation](RC31_CONSUMER_RESEARCH.md)
 retains all existing route guards and exercises the new Stellar M-address
-SDK on Wallet's classpath, not a new backend Stellar route.
+SDK on Wallet's classpath, not a new backend Stellar route. The
+[RC32 dependency adaptation](RC32_CONSUMER_RESEARCH.md) preserves those
+routes and keeps XRPL NetworkID signing offline and out of the backend.
 
 ## Implemented routes versus verified operation
 
@@ -49,7 +51,7 @@ SDK on Wallet's classpath, not a new backend Stellar route.
 ## Acceptance before expanding support or releasing
 
 - [ ] **Exact dependency.** The current development source uses the
-  SHA-pinned, unpublished TokenCore RC31 on the RC31 consumer source.
+  SHA-pinned, unpublished TokenCore RC32.
   Before changing that pin or releasing, reproduce the approved upstream source
   and exact Maven artifacts, check all checksums and the nested JAR, dependency
   graph, licensing and existing wallet linkages; independently rerun tests and

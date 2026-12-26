@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Select the exact image-provided Java 21 used for Core RC31
+      - name: Select the exact image-provided Java 21 used for the pinned Core
         shell: bash
         run: |
           set -euo pipefail

@@ -227,14 +227,14 @@ class HsmRestoredKeystoreCompatibilityTest {
     }
 
     @Test
-    fun `selected RC31 rotation retains sibling file and existing explicit HSM id after rescan`() = prepared {
+    fun `selected RC32 rotation retains sibling file and existing explicit HSM id after rescan`() = prepared {
         val a = raw()
         val b = raw()
         store(a); store(b)
         restart()
         val before = snapshot()
         assertThat(WalletManager::class.java.protectionDomain.codeSource.location.path)
-            .endsWith("/tokencore-3.0.0-rc.31.jar")
+            .endsWith("/tokencore-3.0.0-rc.32.jar")
         assertThrows<TokenException> { WalletManager.changePassword(a.id, "wrong synthetic password", newPassword) }
         assertThat(snapshot()).isEqualTo(before)
         WalletManager.changePassword(a.id, oldPassword, newPassword)
