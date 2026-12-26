@@ -126,7 +126,12 @@ class WebApiApplicationTest {
     }
 
     @Test
-    fun `Stellar SDK support never enables backend routes even with catalog and global switch present`() {
+    fun `RC33 Stellar account creation does not enable any backend routes`() {
+        val capabilities = ChainCapabilities.describe(ChainType.STELLAR)
+        assertThat(capabilities[ChainCapabilities.Feature.STELLAR_ACCOUNT_CREATION])
+            .isEqualTo(ChainCapabilities.Level.LOCAL_TESTED)
+        assertThat(capabilities[ChainCapabilities.Feature.RPC_BROADCAST])
+            .isEqualTo(ChainCapabilities.Level.NOT_IMPLEMENTED)
         authenticateFixture()
         jdbc.update("INSERT INTO token (chain_type,token_symbol) VALUES ('STELLAR','XLM_FIXTURE')")
         val previousWithdraw = walletProperties.operations.withdrawEnabled
@@ -150,7 +155,7 @@ class WebApiApplicationTest {
     }
 
     @Test
-    fun `RC32 XRPL NetworkID support never enables an XRP backend route`() {
+    fun `XRPL NetworkID support still never enables an XRP backend route`() {
         val capabilities = ChainCapabilities.describe(ChainType.XRP)
         assertThat(capabilities[ChainCapabilities.Feature.XRP_NETWORK_ID_PAYMENT])
             .isEqualTo(ChainCapabilities.Level.LOCAL_TESTED)

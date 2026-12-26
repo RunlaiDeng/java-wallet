@@ -7,6 +7,7 @@ import org.consenlabs.tokencore.wallet.address.StellarAddressCreator
 import org.consenlabs.tokencore.wallet.address.StellarMuxedAddress
 import org.consenlabs.tokencore.wallet.chain.ChainCapabilities
 import org.consenlabs.tokencore.wallet.model.ChainType
+import org.consenlabs.tokencore.wallet.transaction.StellarAccountCreation
 import org.consenlabs.tokencore.wallet.transaction.StellarPayment
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -45,7 +46,7 @@ class StellarCoreCandidateTest {
     @Test
     fun exactPinnedSdkRetainsUnsignedMuxedRoutingIdsAndOfficialEnvelopes() {
         assertTrue(StellarMuxedAddress::class.java.protectionDomain.codeSource.location.toString()
-            .endsWith("/tokencore-3.0.0-rc.32.jar"))
+            .endsWith("/tokencore-3.0.0-rc.33.jar"))
         val seed = ByteArray(32) { 25 }
         val hashes = mutableListOf<String>()
         try {
@@ -69,6 +70,31 @@ class StellarCoreCandidateTest {
             val legacy = StellarPayment(network, sender, base, 1L, sequence, fee, expiry, BigInteger.ZERO)
                 .sign(network, seed)
             assertNotEquals(hashes[0], legacy.transactionHashHex)
+        } finally {
+            seed.fill(0)
+        }
+    }
+
+    @Test
+    fun exactPinnedSdkSignsOfficialOfflineCreateAccountWithoutAddingWalletSupport() {
+        assertTrue(StellarAccountCreation::class.java.protectionDomain.codeSource.location.toString()
+            .endsWith("/tokencore-3.0.0-rc.33.jar"))
+        // First official synthetic TESTNET vector, generated in Core RC33 by
+        // interop/stellar/generate-create-account-vectors.mjs. Never fund it.
+        val payer = "GD5EQNAUP5XGSDBWSPX7MEZWARSAHTMK4KQU6MNTYQDTLBLJEOKWLSJG"
+        val destination = "GAMX62ZD4FWIKMWGVPEDR6WNL2TYTPQMO2ZJEAZUAON7VCZ5G2GWDF7W"
+        val seed = ByteArray(32) { 41 }
+        try {
+            val draft = StellarAccountCreation(network, payer, destination, 10_000_000L, 5_000_000L,
+                sequence, fee, expiry)
+            val signed = draft.sign(network, seed)
+            assertEquals("c3b7bd3e9ba72e0a50ab54359580c7cfa132dca76a000ee5bcf3897251c8f451", signed.transactionHashHex)
+            assertEquals("AAAAAgAAAAD6SDQUf25pDDaT7/YTNgRkA82K4qFPMbPEBzWFaSOVZQAAAG0bwW1nTsgAAQAAAAEAAAAAAAAAAAAAAABxP7MAAAAAAAAAAAEAAAAAAAAAAAAAAAAZf2sj4WyFMsaryDj6zV6nib4MdrKSAzQDm/qLPTaNYQAAAAAAmJaAAAAAAAAAAAFpI5VlAAAAQB6k1oevx6jlmSjmfLkDz5L5voCbKDQRxV5mvKEYkRETiWWXvsvQM4NLRc+5resM3IjI5Fi1l9NSz/OyDzNb+Ao=", signed.envelopeXdrBase64)
+            assertThrows(IllegalArgumentException::class.java) {
+                draft.sign(StellarPayment.Network.PUBLIC, seed)
+            }
+            assertThrows(BizException::class.java) { WalletAddressPolicy.requireLegacyChain(ChainType.STELLAR) }
+            assertArrayEquals(ByteArray(32) { 41 }, seed)
         } finally {
             seed.fill(0)
         }

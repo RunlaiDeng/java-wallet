@@ -35,7 +35,9 @@ operations. The [RC31 dependency adaptation](RC31_CONSUMER_RESEARCH.md)
 retains all existing route guards and exercises the new Stellar M-address
 SDK on Wallet's classpath, not a new backend Stellar route. The
 [RC32 dependency adaptation](RC32_CONSUMER_RESEARCH.md) preserves those
-routes and keeps XRPL NetworkID signing offline and out of the backend.
+routes and keeps XRPL NetworkID signing offline and out of the backend. The
+[RC33 dependency adaptation](RC33_CONSUMER_RESEARCH.md) adds no Stellar
+account-creation route or other backend capability.
 
 ## Implemented routes versus verified operation
 
@@ -51,7 +53,7 @@ routes and keeps XRPL NetworkID signing offline and out of the backend.
 ## Acceptance before expanding support or releasing
 
 - [ ] **Exact dependency.** The current development source uses the
-  SHA-pinned, unpublished TokenCore RC32.
+  SHA-pinned, unpublished TokenCore RC33.
   Before changing that pin or releasing, reproduce the approved upstream source
   and exact Maven artifacts, check all checksums and the nested JAR, dependency
   graph, licensing and existing wallet linkages; independently rerun tests and
