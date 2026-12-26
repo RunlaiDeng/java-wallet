@@ -68,14 +68,61 @@ class EvmDurableCoordinator(
         if (!properties.operations.durableEvm) return
         val installed = jdbc.query(
             """SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
-               AND TABLE_NAME IN ('wallet_outbound_intent', 'wallet_outbound_reservation', 'wallet_outbound_day_budget',
-                                  'wallet_outbound_day_hold', 'wallet_outbound_evm_lane')""".trimIndent(),
+               AND TABLE_NAME IN ($durableTables)""".trimIndent(),
             { row, _ -> row.getString(1) to row.getString(2) }
         )
-        check(installed.size == 5 && installed.all { "InnoDB".equals(it.second, ignoreCase = true) }) {
+        check(installed.size == requiredPrimaryKeys.size &&
+            installed.map { it.first }.toSet() == requiredPrimaryKeys.keys &&
+            installed.all { "InnoDB".equals(it.second, ignoreCase = true) }) {
             "Durable EVM mode requires all five optional InnoDB wallet tables"
         }
         jdbc.queryForList("SELECT network_ref, account_ref, active_intent_id, floor_nonce FROM wallet_outbound_evm_lane WHERE 1=0")
+        verifyDurableUniqueIndexes()
+    }
+
+    private fun verifyDurableUniqueIndexes() {
+        // Claims depend on full-column unique identities, not just transaction
+        // support. CREATE TABLE IF NOT EXISTS does not repair a drifted schema.
+        val parts = jdbc.query(
+            """SELECT TABLE_NAME, INDEX_NAME, COLUMN_NAME, SEQ_IN_INDEX, SUB_PART
+               FROM information_schema.STATISTICS
+               WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($durableTables) AND NON_UNIQUE=0""".trimIndent()
+        ) { row, _ ->
+            IndexColumn(row.getString("TABLE_NAME"), row.getString("INDEX_NAME"), row.getString("COLUMN_NAME"),
+                row.getInt("SEQ_IN_INDEX"), row.getObject("SUB_PART") == null)
+        }
+        val fullIndexes = parts.groupBy { it.table to it.name }.mapValues { (_, columns) ->
+            val ordered = columns.sortedBy { it.sequence }
+            if (ordered.any { !it.fullColumn || it.column == null } ||
+                ordered.map { it.sequence } != (1..ordered.size).toList()) null
+            else ordered.map { it.column }
+        }
+        for ((table, columns) in requiredPrimaryKeys) {
+            check(fullIndexes[table to "PRIMARY"] == columns) {
+                "Durable EVM mode requires the migrated unique primary key on $table"
+            }
+        }
+        check(fullIndexes.any { (index, columns) ->
+            index.first == "wallet_outbound_intent" &&
+                columns == listOf("actor_scope", "network_ref", "idempotency_key")
+        }) {
+            "Durable EVM mode requires the full scoped unique index on wallet_outbound_intent"
+        }
+    }
+
+    private data class IndexColumn(
+        val table: String, val name: String, val column: String?, val sequence: Int, val fullColumn: Boolean
+    )
+
+    private companion object {
+        val requiredPrimaryKeys = mapOf(
+            "wallet_outbound_intent" to listOf("intent_id"),
+            "wallet_outbound_reservation" to listOf("network_ref", "resource_kind", "coordinate"),
+            "wallet_outbound_day_budget" to listOf("network_ref", "asset_ref", "budget_day"),
+            "wallet_outbound_day_hold" to listOf("intent_id"),
+            "wallet_outbound_evm_lane" to listOf("network_ref", "account_ref")
+        )
+        val durableTables = requiredPrimaryKeys.keys.joinToString(", ") { "'$it'" }
     }
 
     internal fun status(authority: EvmSpendAuthority, network: String): EvmIntentStatus? =

@@ -314,6 +314,22 @@ class EvmDurableCoordinatorTest {
         assertThrows<BizException> { EvmSpendAuthority.withdrawal(null, "present") }
         assertThrows<BizException> { EvmSpendAuthority.withdrawal(17, "two,keys") }
         assertThrows<BizException> { EvmSpendAuthority.queue(null, EvmSpendAuthority.QueueKind.FUND_FEES) }
+        if (System.getenv("WALLET_LEDGER_FIXTURE_PASSWORD") != null) {
+            // DurableFixture only permits the disposable per-run loopback MySQL database.
+            DurableFixture(temp).use { db ->
+                db.engine().verifyDurableSchema()
+                db.jdbc.execute("ALTER TABLE wallet_outbound_intent DROP INDEX actor_scope")
+                try {
+                    assertThat(assertThrows<IllegalStateException> { db.engine().verifyDurableSchema() }.message)
+                        .contains("wallet_outbound_intent", "unique")
+                } finally {
+                    db.jdbc.execute(
+                        "ALTER TABLE wallet_outbound_intent ADD UNIQUE INDEX actor_scope (actor_scope, network_ref, idempotency_key)"
+                    )
+                }
+                db.engine().verifyDurableSchema()
+            }
+        }
     }
 
     @Test

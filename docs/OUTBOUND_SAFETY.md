@@ -98,9 +98,11 @@ in an isolated environment, apply these additive InnoDB migrations in order:
 2. `db/migrations/2026-12-22-outbound-daily-budget.sql`
 3. `db/migrations/2026-12-22-evm-outbound-lane.sql`
 
-If any required table or its InnoDB engine is missing, the opted-in app
-refuses startup rather than falling back. Neither this flag nor migration
-files authorize production use. All instances in a rollout must share the
+The opted-in app refuses startup if a required table, InnoDB engine, primary
+key, or the full operator/network/idempotency unique index is missing or
+incompatible. Reapplying the create-if-absent migrations does not repair an
+existing drifted schema. Neither this flag nor migration files authorize
+production use. All instances in a rollout must share the
 same authoritative database and mode, with all signing/scheduler processes
 quiescent during migration; do not mix old and new instances or revert to
 legacy sending with unresolved rows.
