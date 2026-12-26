@@ -340,8 +340,7 @@ class CollectServiceImpl : CollectService{
             }
             val privateKey = hsmRequest.exportWallet(walletCode, KeyType.PRIVATE)
             val waitCollectAddr = destinations.random().address
-            val node = api.easyTransferByPrivate(privateKey, waitCollectAddr, balance)
-            val txid = node["transaction"]["txID"].textValue()
+            val txid = api.easyTransferByPrivate(privateKey, waitCollectAddr, balance)
             
             waitCollectService.clearByBean(it)
             
@@ -399,7 +398,7 @@ class CollectServiceImpl : CollectService{
                 val privateKey = hsmRequest.exportWallet(walletCode, KeyType.PRIVATE)
                 val waitCollectAddr = destinations.random().address
 
-                val res = api.easyTransferContractByPrivate(
+                val txid = api.easyTransferContractByPrivate(
                     privateKey,
                     token.tokenAddress,
                     it.address,
@@ -407,7 +406,6 @@ class CollectServiceImpl : CollectService{
                     balance,
                     fee
                 )
-                val txid = res["txid"].textValue()
                 waitCollectService.clearByBean(it)
                 
                 walletXservice.saveWithReocord(

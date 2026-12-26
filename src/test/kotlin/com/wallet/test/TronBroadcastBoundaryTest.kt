@@ -1,6 +1,7 @@
 package com.wallet.test
 
 import com.sun.net.httpserver.HttpServer
+import com.wallet.biz.domain.dict.ErrorCode
 import com.wallet.biz.domain.exception.BizException
 import com.wallet.biz.rpc.TrxApi
 import java.net.InetSocketAddress
@@ -49,7 +50,50 @@ class TronBroadcastBoundaryTest {
         }
     }
 
-    private fun withReply(json: String, run: (TrxApi, List<String>) -> Unit) {
+    @Test
+    fun `legacy adapter returns the attempted ID for a standard nodal acknowledgement`() {
+        withReply("""{"result":true,"txid":"${id.uppercase()}"}""") { api, calls ->
+            assertThat(id).isEqualTo(api.submitLegacy(attempt()))
+            assertThat(calls).containsExactly("/wallet/broadcasttransaction")
+        }
+    }
+
+    @Test
+    fun `legacy adapter does not promote a rejected or mismatched response into a transaction ID`() {
+        for (reply in listOf(
+            """{"code":"SERVER_BUSY","txid":"$id"}""",
+            """{"result":false,"txid":"$id"}""",
+            """{"result":true,"txid":"$alternate"}""",
+            """{"result":true,"transaction":{"txID":"$id"}}"""
+        )) withReply(reply) { api, calls ->
+            val failure = assertThrows<BizException> { api.submitLegacy(attempt()) }
+            assertThat(failure.code).isEqualTo(ErrorCode.API_NETWORK_BUSY.code)
+            assertThat(failure.msg).contains(id, "reconcile")
+            assertThat(calls).containsExactly("/wallet/broadcasttransaction")
+        }
+    }
+
+    @Test
+    fun `legacy transport failure preserves the original ID for review and does not retry`() {
+        withReply("""{"message":"Unavailable"}""", 503) { api, calls ->
+            val failure = assertThrows<BizException> { api.submitLegacy(attempt()) }
+            assertThat(failure.code).isEqualTo(ErrorCode.API_NETWORK_BUSY.code)
+            assertThat(failure.msg).contains(id, "reconcile")
+            assertThat(calls).containsExactly("/wallet/broadcasttransaction")
+        }
+    }
+
+    @Test
+    fun `legacy adapter rejects a missing original ID before any node call`() {
+        withReply("""{"result":true,"txid":"$id"}""") { api, calls ->
+            assertThrows<BizException> { api.submitLegacy(mapper.createObjectNode()) }
+            assertThat(calls).isEmpty()
+        }
+    }
+
+    private fun attempt() = mapper.createObjectNode().put("txID", id)
+
+    private fun withReply(json: String, status: Int = 200, run: (TrxApi, List<String>) -> Unit) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val calls = CopyOnWriteArrayList<String>()
         server.createContext("/") { exchange ->
@@ -58,7 +102,7 @@ class TronBroadcastBoundaryTest {
                 exchange.requestBody.readAllBytes()
                 val body = json.toByteArray()
                 exchange.responseHeaders.set("Content-Type", "application/json")
-                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.sendResponseHeaders(status, body.size.toLong())
                 exchange.responseBody.write(body)
             }
         }

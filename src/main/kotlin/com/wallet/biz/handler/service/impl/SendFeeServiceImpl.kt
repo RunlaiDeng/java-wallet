@@ -121,9 +121,7 @@ class SendFeeServiceImpl : SendFeeService{
                         val privateKey = hsmRequest.exportWallet(sendAddrAdmin.walletCode, KeyType.PRIVATE)
                         val reduceBalance = fee - balance
 
-                        val node = api.easyTransferByPrivate(privateKey, it.address, reduceBalance)
-
-                        val txid = node["transaction"]["txID"].textValue()
+                        val txid = api.easyTransferByPrivate(privateKey, it.address, reduceBalance)
                         val realAmount = BigDecimal(reduceBalance).divide(BigDecimal.TEN.pow(6))
                         walletXService.saveWithReocord(
                             realAmount,

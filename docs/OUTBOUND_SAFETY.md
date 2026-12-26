@@ -240,9 +240,18 @@ legacy signed INT queue column, before reading or funding an account.
 Native sweeps and fee funding now distinguish an unavailable/mismatched
 account response from a verified zero. TRC-20 balance and decimals
 observations require a successful constant call and one canonical 32-byte
-ABI word. This is an amount boundary only, not a change to the legacy
-private-key export/signing interface, transaction intent validation,
-broadcast receipts, or crash-safe coordination.
+ABI word.
+
+Legacy withdrawals, sweeps and fee funding now require a positive
+[FullNode broadcast acknowledgement](https://developers.tron.network/reference/broadcasttransaction)
+with the same top-level transaction ID as the attempted transaction before
+recording it or updating queue state. A rejected or ambiguous reply surfaces
+the original transaction ID for reconciliation; the transport does not retry
+or sign a replacement. An acknowledgement is not confirmation or proof of a
+recipient balance. These legacy routes still lack durable coordination of
+retries across scheduler runs, workers or restarts. Reconcile uncertain
+attempts before re-enabling legacy work. The signing interface and
+transaction intent validation are unchanged; this is not a settlement gate.
 
 ## BCH/BSV legacy outbound routes blocked
 

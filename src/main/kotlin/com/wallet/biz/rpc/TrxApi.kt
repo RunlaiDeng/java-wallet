@@ -22,7 +22,7 @@ class TrxApi(val url: String, val restTemplate: RestTemplate) {
         fromAddress: String,
         toAddress: String,
         amount: Long
-    ): JsonNode {
+    ): String {
         val res = createTransaction(toAddress, fromAddress, amount)
         val signedTransaction = signTransactionLocally(res, privateKey)
         return submitLegacy(signedTransaction)
@@ -35,15 +35,23 @@ class TrxApi(val url: String, val restTemplate: RestTemplate) {
         toAddress: String,
         amount: Long,
         feeLimit: Long
-    ): JsonNode {
+    ): String {
         val res = contractTransfer(contractAddress, fromAddress, toAddress, amount, feeLimit)
         val signedTransaction = signTransactionLocally(res["transaction"], privateKey)
         return submitLegacy(signedTransaction)
     }
 
-    // Existing non-durable deployments retain their configured legacy path.
-    private fun submitLegacy(signedTransaction: JsonNode): JsonNode =
-        post("$url/wallet/broadcasttransaction", signedTransaction)
+    /** Return only a matching acknowledgement; keep ambiguity visible to the caller. */
+    internal fun submitLegacy(signedTransaction: JsonNode): String {
+        val expected = transactionId(signedTransaction.get("txID"))
+            ?: throw unavailable("Missing attempted TRON transaction ID")
+        return try {
+            broadcastTransaction(signedTransaction)
+            expected
+        } catch (_: Exception) {
+            throw unavailable("TRON broadcast was not acknowledged for $expected; reconcile the original before retrying")
+        }
+    }
 
     /** A FullNode acknowledgement is not inclusion, execution or payment finality. */
     fun broadcastTransaction(signedTransaction: JsonNode): JsonNode {
@@ -121,7 +129,7 @@ class TrxApi(val url: String, val restTemplate: RestTemplate) {
         return signedTx
     }
 
-    fun easyTransferByPrivate(privateKey: String, toAddress: String, amount: Long): JsonNode {
+    fun easyTransferByPrivate(privateKey: String, toAddress: String, amount: Long): String {
         val fromAddress = getAddressFromPrivateKey(privateKey)
         return easyTransferByPrivate(privateKey, fromAddress, toAddress, amount)
     }

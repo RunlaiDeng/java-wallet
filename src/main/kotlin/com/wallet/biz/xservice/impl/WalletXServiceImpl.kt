@@ -454,8 +454,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
         }
         val trxApi = rpcClient.trxApi()
         val privateKey = hsmRequest.exportWallet(sendPo.fromWalletCode!!, KeyType.PRIVATE)
-        val node = trxApi.easyTransferByPrivate(privateKey, sendPo.to!!, amount)
-        val txid = node["transaction"]["txID"].textValue()
+        val txid = trxApi.easyTransferByPrivate(privateKey, sendPo.to!!, amount)
         saveWithReocord(
             sendPo.amount!!,
             txid,
@@ -493,7 +492,7 @@ open class WalletXServiceImpl : WalletXService, LogService() {
                 }.transactionId
         }
         val privateKey = hsmRequest.exportWallet(sendPo.fromWalletCode!!, KeyType.PRIVATE)
-        val node = api.easyTransferContractByPrivate(
+        val txid = api.easyTransferContractByPrivate(
             privateKey,
             token.tokenAddress,
             sendPo.from!!,
@@ -501,7 +500,6 @@ open class WalletXServiceImpl : WalletXService, LogService() {
             amount,
             fee
         )
-        val txid = node["txid"].textValue()
         saveWithReocord(
             sendPo.amount!!,
             txid,
