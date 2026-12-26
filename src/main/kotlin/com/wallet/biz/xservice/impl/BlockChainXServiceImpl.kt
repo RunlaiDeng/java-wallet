@@ -24,6 +24,8 @@ import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
 import java.math.BigDecimal
 
+private val indexTransactionHash = Regex("(?:0[xX])?([0-9A-Fa-f]{64})")
+
 /** 
  * Created by pie on 2020/7/11 16: 10. 
  */
@@ -108,14 +110,27 @@ open class BlockChainXServiceImpl : BlockChainXService, LogService() {
                 val node = restTemplate.getForObject(url, JsonNode::class.java)
                     ?: throw BizException(404, "Empty transaction history")
                 if (node.hasNonNull("error")) throw BizException(404, "Transaction history unavailable")
-                log("根据adress查询交易列表hash，根据hash再依次查询交易详情")
-                val txs = node.path("txrefs").take(limit).map {
-                    val txid = it.path("tx_hash").asString()
-                    getTransactionByHashPo.type = 100
-                    getTransactionByHashPo.hash = txid
-                    getTransaction(getTransactionByHashPo).first()
+                val refs = node.path("txrefs")
+                if (refs.isMissingNode || refs.isNull) return emptyList()
+                if (!refs.isArray) throw BizException(404, "Invalid transaction history references")
+                val hashes = refs.asSequence().map { ref ->
+                    val hash = ref.path("tx_hash")
+                    if (!hash.isString) throw BizException(404, "Invalid transaction history hash")
+                    val digits = indexTransactionHash.matchEntire(hash.asString())?.groupValues?.get(1)?.lowercase()
+                        ?: throw BizException(404, "Invalid transaction history hash")
+                    // The index reports transaction inputs/outputs, not unique transactions.
+                    // Ethereum JSON-RPC expects DATA with a 0x prefix; Bitcoin expects bare hex.
+                    if (symbol == "eth") "0x$digits" else digits
+                }.distinct().take(limit).toList()
+                return hashes.map { txid ->
+                    val detail = GetTransactionPo().apply {
+                        type = 100
+                        chain = getTransactionByHashPo.chain
+                        tokenAddress = getTransactionByHashPo.tokenAddress
+                        this.hash = txid
+                    }
+                    getTransaction(detail).first()
                 }
-                return txs
             }
             else -> throw BizException(ErrorCode.NO_THIS_TYPE)
         }
