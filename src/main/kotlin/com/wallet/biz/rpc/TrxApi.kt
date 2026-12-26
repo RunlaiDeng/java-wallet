@@ -10,6 +10,7 @@ import org.consenlabs.tokencore.foundation.utils.NumericUtil
 import org.slf4j.LoggerFactory
 import org.springframework.web.client.RestTemplate
 import java.math.BigInteger
+import java.util.HexFormat
 
 class TrxApi(val url: String, val restTemplate: RestTemplate) {
 
@@ -218,17 +219,26 @@ class TrxApi(val url: String, val restTemplate: RestTemplate) {
         amount: Long,
         feeLimit: Long
     ): JsonNode {
-        val parameter =
-            "0000000000000000000000" + BasicUtils.base58CheckToHexString(toAddress) + NumericUtil.bigIntegerToHexWithZeroPadded(
-                amount.toBigInteger(),
-                64
-            )
+        val parameter = abiAddressWord(toAddress) +
+            NumericUtil.bigIntegerToHexWithZeroPadded(amount.toBigInteger(), 64)
         return triggerConstantContract(contractAddress, "transfer(address,uint256)", fromAddress, parameter, feeLimit)
     }
 
     fun contractBalanceOf(contractAddress: String, address: String): JsonNode {
-        val parameter = "0000000000000000000000" + BasicUtils.base58CheckToHexString(address)
+        val parameter = abiAddressWord(address)
         return triggerConstantContract(contractAddress, "balanceOf(address)", address, parameter)
+    }
+
+    /** The 0x41 prefix belongs to the TRON address, not the 20-byte ABI argument. */
+    private fun abiAddressWord(address: String): String {
+        val decoded = try {
+            if (address.length == 34) BasicUtils.decode58Check(address) else null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        if (decoded?.size != 21 || decoded[0] != 0x41.toByte())
+            throw BizException(ErrorCode.ERROR_PARAM.code, "Invalid TRON address for ABI argument")
+        return "0".repeat(24) + HexFormat.of().formatHex(decoded, 1, 21)
     }
 
     /** Spending code must not reinterpret an unavailable read as a zero account balance. */
