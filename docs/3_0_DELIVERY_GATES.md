@@ -43,6 +43,8 @@ address-generation, transaction or withdrawal route. The
 [RC35 dependency adaptation](RC35_CONSUMER_RESEARCH.md) keeps the SS58
 AccountId32 codec offline and out of Wallet routes. The
 [RC36 dependency adaptation](RC36_CONSUMER_RESEARCH.md) keeps XDC
+public address formatting offline and out of Wallet routes. The
+[RC37 dependency adaptation](RC37_CONSUMER_RESEARCH.md) keeps TON
 public address formatting offline and out of Wallet routes.
 
 ## Implemented routes versus verified operation
@@ -59,7 +61,7 @@ public address formatting offline and out of Wallet routes.
 ## Acceptance before expanding support or releasing
 
 - [ ] **Exact dependency.** The current development source uses the
-  SHA-pinned, unpublished TokenCore RC36.
+  SHA-pinned, unpublished TokenCore RC37.
   Before changing that pin or releasing, reproduce the approved upstream source
   and exact Maven artifacts, check all checksums and the nested JAR, dependency
   graph, licensing and existing wallet linkages; independently rerun tests and

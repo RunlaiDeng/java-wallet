@@ -2,11 +2,11 @@
 
 This branch is **3.0.0-dev**, not a release. Candidate CI rebuilds Tokencore from
 pinned source and checks that the resulting bytes exactly match the publicly
-visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51984514315)
-for commit `e631a21b1f56729955228293fac1662ff6a723eb`. The Maven ZIP and each
+visible [Tokencore CI candidate](https://github.com/RunlaiDeng/tokencore/actions/runs/51991366798)
+for commit `e41efe9d3675cfe33ab8db953ee6091671f20452`. The Maven ZIP and each
 of its four module JAR/POM pairs are pinned before loading; only the core
 module is linked into the wallet. The optional Bitcoin, TON and Cardano
-modules are verified but not loaded. See the [RC36 compatibility scope](RC36_CONSUMER_RESEARCH.md) and the
+modules are verified but not loaded. See the [RC37 compatibility scope](RC37_CONSUMER_RESEARCH.md) and the
 [historical RC30 development consumer](RC30_CONSUMER_RESEARCH.md).
 Source compatibility is not deployment or a stable release. Solana HD,
 ATA and Stellar muxed-recipient and account-creation fixtures exercise the SDK on the wallet
@@ -27,13 +27,13 @@ For the normal local path, run
 pinned public source and verifies the exact bytes. Then run
 `./gradlew clean check bootJar` or start Compose.
 
-Alternatively, download the exact [CI artifact](https://github.com/RunlaiDeng/tokencore/actions/runs/51984514315/artifacts/17926297360)
+Alternatively, download the exact [CI artifact](https://github.com/RunlaiDeng/tokencore/actions/runs/51991366798/artifacts/17927659957)
 and extract its
-`tokencore-3.0.0-rc.36-maven.zip` locally, and verify SHA-256
-`17ff41a1de94ec841e2b14854ce2569e8f5e685f093e28087fff098c1eee0a23`. Then:
+`tokencore-3.0.0-rc.37-maven.zip` locally, and verify SHA-256
+`6f60840ee7244743fc6c68d88c7e5449466a3df1a659eaf5b821aa1a006d91fa`. Then:
 
 ```sh
-./gradlew -PtokencoreCandidateZip=/absolute/path/to/tokencore-3.0.0-rc.36-maven.zip clean check bootJar
+./gradlew -PtokencoreCandidateZip=/absolute/path/to/tokencore-3.0.0-rc.37-maven.zip clean check bootJar
 ```
 
 The candidate package cannot be selected by an unverified default. A local
