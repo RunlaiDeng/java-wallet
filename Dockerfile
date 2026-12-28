@@ -1,4 +1,4 @@
-FROM eclipse-temurin:21-jdk AS builder
+FROM eclipse-temurin:25-jdk AS builder
 WORKDIR /wallet
 COPY gradlew settings.gradle build.gradle gradle.properties ./
 COPY gradle ./gradle
@@ -8,7 +8,7 @@ COPY licenses ./licenses
 COPY .wallet-candidate/tokencore-candidate-maven.zip /verified/tokencore-candidate-maven.zip
 RUN ./gradlew --no-daemon -PtokencoreCandidateZip=/verified/tokencore-candidate-maven.zip bootJar && cp build/libs/java-wallet-*.jar /tmp/wallet.jar
 
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 WORKDIR /wallet
 COPY --from=builder /tmp/wallet.jar ./wallet.jar
 USER 10001:10001
